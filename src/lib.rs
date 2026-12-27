@@ -603,11 +603,43 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   }
 
   pub fn append_with_replace(&mut self, value: &'a str, from: &str, to: &str) {
+    if from == to {
+      self.append(value);
+      return;
+    }
+
+    match &mut self.mode {
+      Mode::Text(buffer) => {
+        let mut last_end = 0;
+        for (start, part) in value.match_indices(from) {
+          buffer.push_str(&value[last_end..start]);
+          buffer.push_str(to);
+          last_end = start + part.len();
+        }
+        buffer.push_str(&value[last_end..]);
+      }
+      Mode::Format(formatter) => {
+        match format_with_replace(formatter, value, from, to) {
+          Ok(size) => self.capacity += size,
+          Err(e) => {
+            // this is very rare, so if it happens we transition
+            // to an error state, storing the error to be surfaced
+            // later and don't bother formatting the remaining bytes
+            self.mode = Mode::FormatError(e);
+            self.capacity += calculate_capacity(value, from, to);
+          }
+        }
+      }
+      Mode::Capacity | Mode::FormatError(_) => {
+        self.capacity += calculate_capacity(value, from, to);
+      }
+    }
+
     fn calculate_capacity(value: &str, from: &str, to: &str) -> usize {
       if from.len() == to.len() {
         value.len()
       } else {
-        let count = value.match_indices(value).count();
+        let count = value.match_indices(from).count();
         if to.len() > from.len() {
           value.len() + count * (to.len() - from.len())
         } else {
@@ -622,46 +654,19 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
       from: &str,
       to: &str,
     ) -> Result<usize, std::fmt::Error> {
-      let mut start = 0;
+      let mut last_end = 0;
       let mut size = 0;
-      while let Some(pos) = value[start..].find(from) {
-        let end_pos = start + pos;
-        formatter.write_str(&value[start..end_pos])?;
+      for (start, part) in value.match_indices(from) {
+        let before = &value[last_end..start];
+        formatter.write_str(before)?;
         formatter.write_str(to)?;
-        size += pos + to.len();
-        start += pos + from.len();
+        size += before.len() + to.len();
+        last_end = start + part.len();
       }
-      let remaining = &value[start..];
+      let remaining = &value[last_end..];
       formatter.write_str(remaining)?;
       size += remaining.len();
       Ok(size)
-    }
-
-    match &mut self.mode {
-      Mode::Text(buffer) => {
-        let mut start = 0;
-        while let Some(pos) = value[start..].find(from) {
-          buffer.push_str(&value[start..start + pos]);
-          buffer.push_str(to);
-          start += pos + from.len();
-        }
-        buffer.push_str(&value[start..]);
-      }
-      Mode::Format(formatter) => {
-        match format_with_replace(formatter, value, from, to) {
-          Ok(size) => self.capacity += size,
-          Err(e) => {
-            // this is very rare, so if it happens we transition
-            // to an error state, storing the error to be surfaced
-            // later and don't bother formatting the remaining bytes
-            self.mode = Mode::FormatError(e);
-            self.capacity = calculate_capacity(value, from, to);
-          }
-        }
-      }
-      Mode::Capacity | Mode::FormatError(_) => {
-        self.capacity += calculate_capacity(value, from, to);
-      }
     }
   }
 
