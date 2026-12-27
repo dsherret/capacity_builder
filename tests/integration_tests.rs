@@ -234,17 +234,23 @@ fn string_append_with_replace() {
     ("////", "/", "+", "++++"),
     ("/", "/", "+", "+"),
     ("same", "same", "same", "same"),
+    ("🦀/🦀", "🦀", "abcd", "abcd/abcd"),
     // from greater than to
     ("package/test", "package", "test", "test/test"),
     ("package/package", "package", "p", "p/p"),
+    ("a/b/c", "/", "", "abc"),
+    ("aaa", "a", "", ""),
     ("a", "longer_than_input", "", "a"),
     ("hello", "xyz", "", "hello"),
     ("aaa", "aa", "b", "ba"),
+    ("🦀/🦀", "🦀", "!", "!/!"),
     // to greater than from
     ("package/test", "test", "package", "package/package"),
     ("a/b/c", "/", "::", "a::b::c"),
     ("hello", "xyz", "longer", "hello"),
+    ("aaa", "aa", "bbb", "bbba"),
     ("🦀/🦀", "/", "🎉", "🦀🎉🦀"),
+    ("é/é", "é", "🎉", "🎉/🎉"),
     // empty from
     ("", "", "", ""),
     ("ab", "", "", "ab"),
@@ -307,8 +313,10 @@ fn string_append_with_replace_format_error_preserves_len() {
         assert_eq!(builder.len(), 7);
         builder.append_with_replace("a/b/c", "/", "::");
         assert_eq!(builder.len(), 7 + "a::b::c".len());
+        builder.append_with_replace("x/y", "/", "-->");
+        assert_eq!(builder.len(), 7 + "a::b::c".len() + "x-->y".len());
         builder.append("!");
-        assert_eq!(builder.len(), 7 + "a::b::c".len() + 1);
+        assert_eq!(builder.len(), 7 + "a::b::c".len() + "x-->y".len() + 1);
       });
       assert!(result.is_err());
       result

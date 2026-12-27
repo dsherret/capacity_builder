@@ -620,18 +620,22 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
       }
       Mode::Format(formatter) => {
         match format_with_replace(formatter, value, from, to) {
-          Ok(size) => self.capacity += size,
+          Ok(size) => self.capacity = self.capacity.saturating_add(size),
           Err(e) => {
             // this is very rare, so if it happens we transition
             // to an error state, storing the error to be surfaced
             // later and don't bother formatting the remaining bytes
             self.mode = Mode::FormatError(e);
-            self.capacity += calculate_capacity(value, from, to);
+            self.capacity = self
+              .capacity
+              .saturating_add(calculate_capacity(value, from, to));
           }
         }
       }
       Mode::Capacity | Mode::FormatError(_) => {
-        self.capacity += calculate_capacity(value, from, to);
+        self.capacity = self
+          .capacity
+          .saturating_add(calculate_capacity(value, from, to));
       }
     }
 
@@ -641,7 +645,9 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
       } else {
         let count = value.match_indices(from).count();
         if to.len() > from.len() {
-          value.len() + count * (to.len() - from.len())
+          value
+            .len()
+            .saturating_add(count.saturating_mul(to.len() - from.len()))
         } else {
           value.len() - count * (from.len() - to.len())
         }
