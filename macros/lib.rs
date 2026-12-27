@@ -44,6 +44,7 @@ pub fn capacity_display_derive(input: TokenStream) -> TokenStream {
   let expanded = quote! {
     #[allow(deprecated)]
     impl #impl_generics #name #ty_generics #where_clause {
+      #[inline]
       #[allow(clippy::inherent_to_string_shadow_display)]
       pub fn to_string(&self) -> ::std::string::String {
         capacity_builder::StringBuilder::<::std::string::String>::build(|builder| {
@@ -51,6 +52,7 @@ pub fn capacity_display_derive(input: TokenStream) -> TokenStream {
         }).unwrap()
       }
 
+      #[inline]
       pub fn to_custom_string<#string_ty_param: capacity_builder::StringType>(&self) -> #string_ty_param {
         capacity_builder::StringBuilder::<#string_ty_param>::build(|builder| {
           builder.append(self)
@@ -61,6 +63,7 @@ pub fn capacity_display_derive(input: TokenStream) -> TokenStream {
     #[automatically_derived]
     #[allow(deprecated)]
     impl #impl_generics ::std::fmt::Display for #name #ty_generics #where_clause {
+      #[inline]
       fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         capacity_builder::StringBuilder::<::std::string::String>::fmt(f, |builder| {
           builder.append(self)
