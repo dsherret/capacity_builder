@@ -852,6 +852,9 @@ fn box_str() {
   let boxed_str = " there".to_string().into_boxed_str();
   let text = StringBuilder::<Box<str>>::build(|builder| {
     assert!(builder.is_empty());
+    builder.append("");
+    builder.append(None::<&str>);
+    assert!(builder.is_empty());
     builder.append("hi");
     assert!(!builder.is_empty());
     builder.append(&boxed_str);
@@ -859,6 +862,22 @@ fn box_str() {
   })
   .unwrap();
   assert_eq!(text, "hi there there".to_string().into_boxed_str());
+
+  #[allow(clippy::borrowed_box)]
+  struct DisplayBoxStr<'a>(&'a Box<str>);
+  impl std::fmt::Display for DisplayBoxStr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      StringBuilder::fmt(f, |builder| {
+        assert!(builder.is_empty());
+        builder.append("");
+        assert!(builder.is_empty());
+        builder.append(self.0);
+        assert!(!builder.is_empty());
+        builder.append(Some(self.0));
+      })
+    }
+  }
+  assert_eq!(format!("{}", DisplayBoxStr(&boxed_str)), " there there");
 
   let bytes = BytesBuilder::<Vec<u8>>::build(|builder| {
     builder.append(&boxed_str);
@@ -872,6 +891,9 @@ fn box_str() {
 fn box_slice() {
   let box_slice = " there".as_bytes().to_vec().into_boxed_slice();
   let bytes: Box<[u8]> = BytesBuilder::build(|builder| {
+    assert!(builder.is_empty());
+    builder.append(b"");
+    builder.append(None::<&[u8]>);
     assert!(builder.is_empty());
     builder.append("hi");
     assert!(!builder.is_empty());
@@ -908,19 +930,62 @@ fn cow_distinct_lifetimes_and_bytes() {
     builder.append(Some(cow_bytes));
   }
 
-  let cow_str: Cow<'static, str> = Cow::Borrowed("hi");
-  let cow_bytes: Cow<'static, [u8]> = Cow::Borrowed(b"!");
+  let cow_borrowed_str: Cow<'static, str> = Cow::Borrowed("hi");
+  let cow_owned_str: Cow<'static, str> = Cow::Owned("yo".to_string());
+  let cow_borrowed_bytes: Cow<'static, [u8]> = Cow::Borrowed(b"!");
+  let cow_owned_bytes: Cow<'static, [u8]> = Cow::Owned(b"?".to_vec());
+
   let text = StringBuilder::<String>::build(|builder| {
-    append_cow_str(builder, &cow_str);
+    append_cow_str(builder, &cow_borrowed_str);
+    append_cow_str(builder, &cow_owned_str);
   })
   .unwrap();
-  assert_eq!(text, "hihi");
+  assert_eq!(text, "hihiyoyo");
+
+  struct DisplayCow<'a, 'b>(&'a Cow<'b, str>);
+  impl std::fmt::Display for DisplayCow<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      StringBuilder::fmt(f, |builder| {
+        append_cow_str(builder, self.0);
+      })
+    }
+  }
+  assert_eq!(format!("{}", DisplayCow(&cow_borrowed_str)), "hihi");
+  assert_eq!(format!("{}", DisplayCow(&cow_owned_str)), "yoyo");
 
   let bytes = BytesBuilder::<Vec<u8>>::build(|builder| {
-    append_cow_bytes(builder, &cow_str, &cow_bytes);
+    append_cow_bytes(builder, &cow_borrowed_str, &cow_borrowed_bytes);
+    append_cow_bytes(builder, &cow_owned_str, &cow_owned_bytes);
   })
   .unwrap();
-  assert_eq!(bytes, b"hi!!");
+  assert_eq!(bytes, b"hi!!yo??");
+
+  struct FailWriter;
+  impl std::fmt::Write for FailWriter {
+    fn write_str(&mut self, _s: &str) -> std::fmt::Result {
+      Err(std::fmt::Error)
+    }
+  }
+
+  struct FormatErrorEmpty;
+  impl std::fmt::Display for FormatErrorEmpty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      let result = StringBuilder::fmt(f, |builder| {
+        assert!(builder.is_empty());
+        builder.append("");
+        assert!(builder.is_empty());
+        builder.append("x");
+        assert!(!builder.is_empty());
+      });
+      assert!(result.is_err());
+      result
+    }
+  }
+  assert!(std::fmt::write(
+    &mut FailWriter,
+    format_args!("{}", FormatErrorEmpty)
+  )
+  .is_err());
 }
 
 #[cfg(feature = "ecow")]

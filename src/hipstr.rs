@@ -90,11 +90,28 @@ mod test {
     .unwrap();
     assert_eq!(text, "Hello there! Testing Testing");
 
+    let owned = String::from(" Borrowed");
+    let borrowed_hipstr = HipStr::borrowed(&owned);
+
     let bytes = BytesBuilder::<Vec<u8>>::build(|builder| {
       builder.append(&hipstr);
-      builder.append(Some(&hipstr));
+      builder.append(Some(&borrowed_hipstr));
     })
     .unwrap();
-    assert_eq!(bytes, b" Testing Testing");
+    assert_eq!(bytes, b" Testing Borrowed");
+
+    struct DisplayHip<'a, 'b>(&'a HipStr<'b>);
+    impl std::fmt::Display for DisplayHip<'_, '_> {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        StringBuilder::fmt(f, |builder| {
+          builder.append(self.0);
+          builder.append(Some(self.0));
+        })
+      }
+    }
+    assert_eq!(
+      format!("{}", DisplayHip(&borrowed_hipstr)),
+      " Borrowed Borrowed"
+    );
   }
 }

@@ -96,5 +96,16 @@ mod test {
     })
     .unwrap();
     assert_eq!(bytes, b" Testing Testing");
+
+    struct DisplayEco<'a>(&'a EcoString);
+    impl std::fmt::Display for DisplayEco<'_> {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        StringBuilder::fmt(f, |builder| {
+          builder.append(self.0);
+          builder.append(Some(self.0));
+        })
+      }
+    }
+    assert_eq!(format!("{}", DisplayEco(&eco_string)), " Testing Testing");
   }
 }
