@@ -505,6 +505,170 @@ fn string_buildable() {
 }
 
 #[test]
+fn capacity_display_generics_and_hygiene() {
+  #[derive(CapacityDisplay)]
+  pub struct BorrowedDisplay<'a>(&'a str);
+
+  impl<'a> StringAppendable<'a> for &'a BorrowedDisplay<'a> {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      builder.append(self.0);
+    }
+  }
+
+  #[derive(CapacityDisplay)]
+  struct GenericDisplay<T>(T);
+
+  impl<'a, T> StringAppendable<'a> for &'a GenericDisplay<T>
+  where
+    &'a T: StringAppendable<'a>,
+  {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      builder.append(&self.0);
+    }
+  }
+
+  #[derive(CapacityDisplay)]
+  struct BoundedGenericDisplay<T: AsRef<str>>(T);
+
+  impl<'a, T: AsRef<str>> StringAppendable<'a> for &'a BoundedGenericDisplay<T> {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      builder.append(self.0.as_ref());
+    }
+  }
+
+  #[derive(CapacityDisplay)]
+  struct CollidingParamName<TString>(TString);
+
+  impl<'a, TString> StringAppendable<'a> for &'a CollidingParamName<TString>
+  where
+    &'a TString: StringAppendable<'a>,
+  {
+    fn append_to_builder<T: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, T>,
+    ) {
+      builder.append(&self.0);
+    }
+  }
+
+  #[derive(CapacityDisplay)]
+  struct ConstGenericDisplay<const N: usize>([char; N]);
+
+  impl<'a, const N: usize> StringAppendable<'a> for &'a ConstGenericDisplay<N> {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      for &c in &self.0 {
+        builder.append(c);
+      }
+    }
+  }
+
+  #[derive(CapacityDisplay)]
+  enum EnumDisplay {
+    First,
+    Second,
+  }
+
+  impl<'a> StringAppendable<'a> for &'a EnumDisplay {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      match self {
+        EnumDisplay::First => builder.append("first"),
+        EnumDisplay::Second => builder.append("second"),
+      }
+    }
+  }
+
+  mod shadowed {
+    #[allow(dead_code)]
+    struct String;
+    #[allow(dead_code)]
+    mod std {}
+
+    #[derive(crate::CapacityDisplay)]
+    pub struct Shadowed;
+
+    impl<'a> ::capacity_builder::StringAppendable<'a> for &'a Shadowed {
+      fn append_to_builder<TString: ::capacity_builder::StringType>(
+        self,
+        builder: &mut ::capacity_builder::StringBuilder<'a, TString>,
+      ) {
+        builder.append("shadowed");
+      }
+    }
+  }
+
+  let owned = "hello".to_string();
+  let borrowed = BorrowedDisplay(&owned);
+  assert_eq!(borrowed.to_string(), "hello");
+  assert_eq!(format!("{}", borrowed), "hello");
+  assert_eq!(borrowed.to_custom_string::<Box<str>>().as_ref(), "hello");
+
+  let generic = GenericDisplay("world".to_string());
+  assert_eq!(generic.to_string(), "world");
+  assert_eq!(format!("{}", generic), "world");
+
+  fn call_bounded<T: AsRef<str>>(val: &BoundedGenericDisplay<T>) -> String {
+    val.to_string()
+  }
+  let bounded = BoundedGenericDisplay("bounded");
+  assert_eq!(call_bounded(&bounded), "bounded");
+  assert_eq!(format!("{}", bounded), "bounded");
+
+  let colliding = CollidingParamName("collide".to_string());
+  assert_eq!(colliding.to_string(), "collide");
+  assert_eq!(colliding.to_custom_string::<Box<str>>().as_ref(), "collide");
+  assert_eq!(format!("{}", colliding), "collide");
+
+  let const_gen = ConstGenericDisplay(['a', 'b', 'c']);
+  assert_eq!(const_gen.to_string(), "abc");
+  assert_eq!(format!("{}", const_gen), "abc");
+
+  assert_eq!(EnumDisplay::First.to_string(), "first");
+  assert_eq!(format!("{}", EnumDisplay::Second), "second");
+
+  #[derive(CapacityDisplay)]
+  struct WithWhere<'a, T>(&'a str, T)
+  where
+    T: Clone;
+
+  impl<'a, T> StringAppendable<'a> for &'a WithWhere<'_, T>
+  where
+    T: Clone,
+    &'a T: StringAppendable<'a>,
+  {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      builder.append(self.0);
+      builder.append(':');
+      builder.append(&self.1);
+    }
+  }
+
+  let with_where = WithWhere("k", "v".to_string());
+  assert_eq!(with_where.to_string(), "k:v");
+  assert_eq!(format!("{}", with_where), "k:v");
+
+  assert_eq!(shadowed::Shadowed.to_string(), "shadowed");
+  assert_eq!(format!("{}", shadowed::Shadowed), "shadowed");
+}
+
+#[test]
 fn bytes_appendable() {
   struct MyStruct;
 
