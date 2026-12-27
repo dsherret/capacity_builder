@@ -231,34 +231,124 @@ fn string_append_owned() {
     }
   }
   assert_eq!(format!("{}", DisplayOwned), "0123456789");
+
+  struct FailWriter;
+  impl std::fmt::Write for FailWriter {
+    fn write_str(&mut self, _s: &str) -> std::fmt::Result {
+      Err(std::fmt::Error)
+    }
+  }
+
+  struct DisplayOwnedErr;
+  impl std::fmt::Display for DisplayOwnedErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      let mut second_called = false;
+      let result = StringBuilder::fmt(f, |builder| {
+        builder.append_owned_unsafe(4, || "abcd".to_string());
+        assert_eq!(builder.len(), 4);
+        builder.append_owned_unsafe(3, || {
+          second_called = true;
+          "efg".to_string()
+        });
+        assert_eq!(builder.len(), 7);
+      });
+      assert!(result.is_err());
+      assert!(!second_called);
+      result
+    }
+  }
+  assert!(std::fmt::write(
+    &mut FailWriter,
+    format_args!("{}", DisplayOwnedErr)
+  )
+  .is_err());
 }
 
 #[test]
 fn swapped_string_builders_are_memory_safe() {
-  let result = std::panic::catch_unwind(|| {
-    let _ = StringBuilder::<'static, String>::build(|b1| {
-      let cell = std::cell::RefCell::new(b1);
-      let _ = StringBuilder::<'static, String>::build(|b2| {
-        std::mem::swap(*cell.borrow_mut(), b2);
+  let appended_after_swap = std::cell::Cell::new(false);
+  let outer_err =
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      let _ = StringBuilder::<'static, String>::build(|b1| {
+        let cell = std::cell::RefCell::new(b1);
+        let inner_err =
+          std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = StringBuilder::<'static, String>::build(|b2| {
+              std::mem::swap(*cell.borrow_mut(), b2);
+            });
+          }))
+          .unwrap_err();
+        assert_eq!(
+          inner_err.downcast_ref::<&str>().copied(),
+          Some("string builder was replaced during build"),
+        );
+        cell.borrow_mut().append("safe");
+        appended_after_swap.set(true);
       });
-      cell.borrow_mut().append("safe");
-    });
-  });
-  assert!(result.is_err());
+    }))
+    .unwrap_err();
+  assert!(appended_after_swap.get());
+  assert_eq!(
+    outer_err.downcast_ref::<&str>().copied(),
+    Some("string builder was replaced during build"),
+  );
 }
 
 #[test]
 fn swapped_bytes_builders_are_memory_safe() {
-  let result = std::panic::catch_unwind(|| {
-    let _ = BytesBuilder::<'static, Vec<u8>>::build(|b1| {
-      let cell = std::cell::RefCell::new(b1);
-      let _ = BytesBuilder::<'static, Vec<u8>>::build(|b2| {
-        std::mem::swap(*cell.borrow_mut(), b2);
+  let appended_after_swap = std::cell::Cell::new(false);
+  let outer_err =
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      let _ = BytesBuilder::<'static, Vec<u8>>::build(|b1| {
+        let cell = std::cell::RefCell::new(b1);
+        let inner_err =
+          std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = BytesBuilder::<'static, Vec<u8>>::build(|b2| {
+              std::mem::swap(*cell.borrow_mut(), b2);
+            });
+          }))
+          .unwrap_err();
+        assert_eq!(
+          inner_err.downcast_ref::<&str>().copied(),
+          Some("bytes builder was replaced during build"),
+        );
+        cell.borrow_mut().append("safe");
+        appended_after_swap.set(true);
       });
-      cell.borrow_mut().append("safe");
-    });
-  });
-  assert!(result.is_err());
+    }))
+    .unwrap_err();
+  assert!(appended_after_swap.get());
+  assert_eq!(
+    outer_err.downcast_ref::<&str>().copied(),
+    Some("bytes builder was replaced during build"),
+  );
+}
+
+#[test]
+fn swapped_fmt_builder_panics_safely() {
+  struct SwapFmt;
+  impl std::fmt::Display for SwapFmt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = StringBuilder::fmt(f, |b1| {
+          let cell = std::cell::RefCell::new(b1);
+          let _ =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+              let _ = StringBuilder::build(|b2| {
+                std::mem::swap(*cell.borrow_mut(), b2);
+              });
+            }));
+        });
+      }))
+      .unwrap_err();
+      assert_eq!(
+        err.downcast_ref::<&str>().copied(),
+        Some("string builder was replaced during fmt"),
+      );
+      Ok(())
+    }
+  }
+  assert_eq!(format!("{}", SwapFmt), "");
 }
 
 #[test]

@@ -569,6 +569,9 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
       capacity: 0,
     };
     build(&mut state);
+    if !matches!(state.mode, Mode::Capacity) {
+      panic!("string builder was replaced during build");
+    }
     let text = TString::with_capacity(state.capacity)?;
     state.mode = Mode::Text(text);
     build(&mut state);
@@ -703,7 +706,7 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
         debug_assert_eq!(
           text.len(),
           size,
-          "append_owned_unsafe used where size was not equal! This will cause a reallocation in release mode."
+          "append_owned_unsafe used where size was not equal!"
         );
         if let Err(e) = formatter.write_str(text) {
           // this is very rare, so if it happens we transition
@@ -769,6 +772,9 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
       _phantom: PhantomData,
     };
     build(&mut builder);
+    if builder.bytes.is_some() {
+      panic!("bytes builder was replaced during build");
+    }
     let bytes = TBytes::with_capacity(builder.capacity)?;
     builder.bytes = Some(bytes);
     build(&mut builder);
