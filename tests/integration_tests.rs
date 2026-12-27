@@ -221,6 +221,80 @@ fn string_append_owned() {
   })
   .unwrap();
   assert_eq!(text, "0123456789");
+
+  struct DisplayOwned;
+  impl std::fmt::Display for DisplayOwned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      StringBuilder::fmt(f, |builder| {
+        builder.append_owned_unsafe(10, || "0123456789".to_string());
+      })
+    }
+  }
+  assert_eq!(format!("{}", DisplayOwned), "0123456789");
+}
+
+#[test]
+fn swapped_string_builders_are_memory_safe() {
+  let result = std::panic::catch_unwind(|| {
+    let _ = StringBuilder::<'static, String>::build(|b1| {
+      let cell = std::cell::RefCell::new(b1);
+      let _ = StringBuilder::<'static, String>::build(|b2| {
+        std::mem::swap(*cell.borrow_mut(), b2);
+      });
+      cell.borrow_mut().append("safe");
+    });
+  });
+  assert!(result.is_err());
+}
+
+#[test]
+fn swapped_bytes_builders_are_memory_safe() {
+  let result = std::panic::catch_unwind(|| {
+    let _ = BytesBuilder::<'static, Vec<u8>>::build(|b1| {
+      let cell = std::cell::RefCell::new(b1);
+      let _ = BytesBuilder::<'static, Vec<u8>>::build(|b2| {
+        std::mem::swap(*cell.borrow_mut(), b2);
+      });
+      cell.borrow_mut().append("safe");
+    });
+  });
+  assert!(result.is_err());
+}
+
+#[test]
+fn formatter_with_borrowed_struct() {
+  struct Borrowed<'a>(&'a str);
+
+  impl<'a> StringAppendable<'a> for &'a Borrowed<'a> {
+    fn append_to_builder<TString: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, TString>,
+    ) {
+      builder.append(self.0);
+    }
+  }
+
+  impl std::fmt::Display for Borrowed<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      StringBuilder::fmt(f, |builder| {
+        builder.append(self);
+      })
+    }
+  }
+
+  let owned = String::from("borrowed text");
+  let val = Borrowed(&owned);
+  assert_eq!(format!("{}", val), "borrowed text");
+
+  struct ExplicitStaticFmt;
+  impl std::fmt::Display for ExplicitStaticFmt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      StringBuilder::<'static, String>::fmt(f, |builder| {
+        builder.append("static");
+      })
+    }
+  }
+  assert_eq!(format!("{}", ExplicitStaticFmt), "static");
 }
 
 #[test]
