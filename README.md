@@ -103,28 +103,28 @@ pub struct Version {
   // ...
 }
 
-impl<'a> StringAppendable for &'a Version {
+impl<'a> StringAppendable<'a> for &'a Version {
   fn append_to_builder<TString: StringType>(
-    &'a self,
+    self,
     builder: &mut StringBuilder<'a, TString>,
   ) {
-    builder.append(version.major);
+    builder.append(self.major);
     builder.append('.');
-    builder.append(version.minor);
+    builder.append(self.minor);
     builder.append('.');
-    builder.append(version.patch);
-    if !version.pre.is_empty() {
+    builder.append(self.patch);
+    if !self.pre.is_empty() {
       builder.append('-');
-      for (i, part) in version.pre.iter().enumerate() {
+      for (i, part) in self.pre.iter().enumerate() {
         if i > 0 {
           builder.append('.');
         }
         builder.append(part);
       }
     }
-    if !version.build.is_empty() {
+    if !self.build.is_empty() {
       builder.append('+');
-      for (i, part) in version.build.iter().enumerate() {
+      for (i, part) in self.build.iter().enumerate() {
         if i > 0 {
           builder.append('.');
         }
@@ -153,7 +153,7 @@ pub struct Version {
   // ...
 }
 
-impl<'a> StringAppendable for &'a Version {
+impl<'a> StringAppendable<'a> for &'a Version {
   // ...see above for example implementation
 }
 ```
