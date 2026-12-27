@@ -660,11 +660,169 @@ fn capacity_display_generics_and_hygiene() {
     }
   }
 
-  let with_where = WithWhere("k", "v".to_string());
+  let local_key = "k".to_string();
+  let with_where = WithWhere(&local_key, "v".to_string());
   assert_eq!(with_where.to_string(), "k:v");
+  assert_eq!(with_where.to_custom_string::<Box<str>>().as_ref(), "k:v");
   assert_eq!(format!("{}", with_where), "k:v");
 
+  #[derive(CapacityDisplay)]
+  struct MultiCollide<TString, __TString>(TString, __TString);
+
+  impl<'a, A, B> StringAppendable<'a> for &'a MultiCollide<A, B>
+  where
+    &'a A: StringAppendable<'a>,
+    &'a B: StringAppendable<'a>,
+  {
+    fn append_to_builder<T: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, T>,
+    ) {
+      builder.append(&self.0);
+      builder.append(&self.1);
+    }
+  }
+
+  let multi = MultiCollide("a".to_string(), "b".to_string());
+  assert_eq!(multi.to_custom_string::<Box<str>>().as_ref(), "ab");
+
+  #[derive(CapacityDisplay)]
+  #[allow(non_camel_case_types)]
+  struct RawCollide<r#TString>(r#TString);
+
+  impl<'a, T> StringAppendable<'a> for &'a RawCollide<T>
+  where
+    &'a T: StringAppendable<'a>,
+  {
+    fn append_to_builder<S: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, S>,
+    ) {
+      builder.append(&self.0);
+    }
+  }
+
+  let raw = RawCollide("raw".to_string());
+  assert_eq!(raw.to_custom_string::<Box<str>>().as_ref(), "raw");
+
+  #[derive(CapacityDisplay)]
+  struct CollidingLifetime<'__cb, T>(&'__cb str, T);
+
+  impl<'a, T> StringAppendable<'a> for &'a CollidingLifetime<'_, T>
+  where
+    &'a T: StringAppendable<'a>,
+  {
+    fn append_to_builder<S: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, S>,
+    ) {
+      builder.append(self.0);
+      builder.append(&self.1);
+    }
+  }
+
+  let lt = CollidingLifetime(&local_key, "1".to_string());
+  assert_eq!(lt.to_string(), "k1");
+
+  #[allow(non_upper_case_globals)]
+  {
+    #[derive(CapacityDisplay)]
+    struct ConstCollide<const TString: usize>([char; TString]);
+
+    impl<'a, const N: usize> StringAppendable<'a> for &'a ConstCollide<N> {
+      fn append_to_builder<S: StringType>(
+        self,
+        builder: &mut StringBuilder<'a, S>,
+      ) {
+        for &c in &self.0 {
+          builder.append(c);
+        }
+      }
+    }
+
+    assert_eq!(
+      ConstCollide(['x', 'y'])
+        .to_custom_string::<Box<str>>()
+        .as_ref(),
+      "xy"
+    );
+  }
+
+  #[derive(CapacityDisplay)]
+  struct ConditionalConst<const N: usize>([char; N]);
+
+  impl<'a> StringAppendable<'a> for &'a ConditionalConst<2> {
+    fn append_to_builder<S: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, S>,
+    ) {
+      builder.append(self.0[0]);
+      builder.append(self.0[1]);
+    }
+  }
+
+  assert_eq!(ConditionalConst(['o', 'k']).to_string(), "ok");
+
+  #[derive(CapacityDisplay)]
+  struct DefaultGeneric<T = String>(T)
+  where
+    T: AsRef<str>;
+
+  impl<'a, T: AsRef<str>> StringAppendable<'a> for &'a DefaultGeneric<T> {
+    fn append_to_builder<S: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, S>,
+    ) {
+      builder.append(self.0.as_ref());
+    }
+  }
+
+  let def: DefaultGeneric = DefaultGeneric("def".to_string());
+  assert_eq!(def.to_string(), "def");
+
+  #[derive(CapacityDisplay)]
+  struct UnsizedDisplay<T: ?Sized>(T);
+
+  impl<'a> StringAppendable<'a> for &'a UnsizedDisplay<[char]> {
+    fn append_to_builder<S: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, S>,
+    ) {
+      for &c in &self.0 {
+        builder.append(c);
+      }
+    }
+  }
+
+  let unsized_val: &UnsizedDisplay<[char]> = &UnsizedDisplay(['d', 's', 't']);
+  assert_eq!(unsized_val.to_string(), "dst");
+  assert_eq!(format!("{}", unsized_val), "dst");
+
+  #[deprecated]
+  #[derive(CapacityDisplay)]
+  struct DeprecatedDisplay;
+
+  #[allow(deprecated)]
+  impl<'a> StringAppendable<'a> for &'a DeprecatedDisplay {
+    fn append_to_builder<S: StringType>(
+      self,
+      builder: &mut StringBuilder<'a, S>,
+    ) {
+      builder.append("old");
+    }
+  }
+
+  #[allow(deprecated)]
+  {
+    assert_eq!(DeprecatedDisplay.to_string(), "old");
+    assert_eq!(format!("{}", DeprecatedDisplay), "old");
+  }
+
   assert_eq!(shadowed::Shadowed.to_string(), "shadowed");
+  assert_eq!(
+    shadowed::Shadowed.to_custom_string::<Box<str>>().as_ref(),
+    "shadowed"
+  );
   assert_eq!(format!("{}", shadowed::Shadowed), "shadowed");
 }
 
