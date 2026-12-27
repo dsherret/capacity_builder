@@ -851,22 +851,76 @@ fn bytes_appendable() {
 fn box_str() {
   let boxed_str = " there".to_string().into_boxed_str();
   let text = StringBuilder::<Box<str>>::build(|builder| {
+    assert!(builder.is_empty());
     builder.append("hi");
+    assert!(!builder.is_empty());
     builder.append(&boxed_str);
+    builder.append(Some(&boxed_str));
   })
   .unwrap();
-  assert_eq!(text, "hi there".to_string().into_boxed_str());
+  assert_eq!(text, "hi there there".to_string().into_boxed_str());
+
+  let bytes = BytesBuilder::<Vec<u8>>::build(|builder| {
+    builder.append(&boxed_str);
+    builder.append(Some(&boxed_str));
+  })
+  .unwrap();
+  assert_eq!(bytes, b" there there");
 }
 
 #[test]
 fn box_slice() {
   let box_slice = " there".as_bytes().to_vec().into_boxed_slice();
-  let bytes = BytesBuilder::<Box<[u8]>>::build(|builder| {
+  let bytes: Box<[u8]> = BytesBuilder::build(|builder| {
+    assert!(builder.is_empty());
     builder.append("hi");
+    assert!(!builder.is_empty());
     builder.append(&box_slice);
+    builder.append(Some(&box_slice));
   })
   .unwrap();
-  assert_eq!(bytes, "hi there".as_bytes().to_vec().into_boxed_slice());
+  assert_eq!(
+    bytes,
+    "hi there there".as_bytes().to_vec().into_boxed_slice()
+  );
+}
+
+#[test]
+#[allow(clippy::ptr_arg)]
+fn cow_distinct_lifetimes_and_bytes() {
+  use std::borrow::Cow;
+
+  fn append_cow_str<'a, 'b>(
+    builder: &mut StringBuilder<'a>,
+    cow: &'a Cow<'b, str>,
+  ) {
+    builder.append(cow);
+    builder.append(Some(cow));
+  }
+
+  fn append_cow_bytes<'a, 'b>(
+    builder: &mut BytesBuilder<'a>,
+    cow_str: &'a Cow<'b, str>,
+    cow_bytes: &'a Cow<'b, [u8]>,
+  ) {
+    builder.append(cow_str);
+    builder.append(cow_bytes);
+    builder.append(Some(cow_bytes));
+  }
+
+  let cow_str: Cow<'static, str> = Cow::Borrowed("hi");
+  let cow_bytes: Cow<'static, [u8]> = Cow::Borrowed(b"!");
+  let text = StringBuilder::<String>::build(|builder| {
+    append_cow_str(builder, &cow_str);
+  })
+  .unwrap();
+  assert_eq!(text, "hihi");
+
+  let bytes = BytesBuilder::<Vec<u8>>::build(|builder| {
+    append_cow_bytes(builder, &cow_str, &cow_bytes);
+  })
+  .unwrap();
+  assert_eq!(bytes, b"hi!!");
 }
 
 #[cfg(feature = "ecow")]
