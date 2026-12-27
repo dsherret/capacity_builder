@@ -1,3 +1,5 @@
+use std::collections::TryReserveError;
+
 use hipstr::HipStr;
 
 use crate::BytesAppendableValue;
@@ -7,19 +9,59 @@ use crate::StringAppendableValue;
 use crate::StringType;
 use crate::StringTypeMut;
 
+pub struct HipStrMut(HipStrMutInner);
+
+enum HipStrMutInner {
+  Inline(HipStr<'static>),
+  Heap(String),
+}
+
 impl StringType for HipStr<'static> {
-  type MutType = HipStr<'static>;
+  type MutType = HipStrMut;
 
   #[inline(always)]
-  fn with_capacity(
-    size: usize,
-  ) -> Result<Self::MutType, std::collections::TryReserveError> {
-    Ok(HipStr::with_capacity(size))
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    if size <= HipStr::inline_capacity() {
+      Ok(HipStrMut(HipStrMutInner::Inline(HipStr::new())))
+    } else {
+      let mut text = String::new();
+      text.try_reserve_exact(size)?;
+      Ok(HipStrMut(HipStrMutInner::Heap(text)))
+    }
   }
 
   #[inline(always)]
   fn from_mut(inner: Self::MutType) -> Self {
-    inner
+    match inner.0 {
+      HipStrMutInner::Inline(s) => s,
+      HipStrMutInner::Heap(s) => HipStr::from(s),
+    }
+  }
+}
+
+impl StringTypeMut for HipStrMut {
+  #[inline(always)]
+  fn push(&mut self, c: char) {
+    match &mut self.0 {
+      HipStrMutInner::Inline(s) => s.push(c),
+      HipStrMutInner::Heap(s) => s.push(c),
+    }
+  }
+
+  #[inline(always)]
+  fn push_str(&mut self, str: &str) {
+    match &mut self.0 {
+      HipStrMutInner::Inline(s) => s.push_str(str),
+      HipStrMutInner::Heap(s) => s.push_str(str),
+    }
+  }
+
+  #[inline(always)]
+  fn len(&self) -> usize {
+    match &self.0 {
+      HipStrMutInner::Inline(s) => s.len(),
+      HipStrMutInner::Heap(s) => s.len(),
+    }
   }
 }
 
@@ -100,6 +142,44 @@ mod test {
     })
     .unwrap();
     assert_eq!(text, "Hello there! Testing Testing");
+    assert!(!text.is_inline());
+
+    let inline = StringBuilder::<hipstr::HipStr>::build(|builder| {
+      assert!(builder.is_empty());
+      builder.append("short");
+      builder.append('!');
+      assert_eq!(builder.len(), 6);
+    })
+    .unwrap();
+    assert_eq!(inline, "short!");
+    assert!(inline.is_inline());
+
+    let large = StringBuilder::<hipstr::HipStr>::build(|builder| {
+      for _ in 0..64 {
+        builder.append('a');
+      }
+      builder.append("end");
+      assert_eq!(builder.len(), 67);
+    })
+    .unwrap();
+    assert_eq!(large.as_str(), format!("{}end", "a".repeat(64)));
+    assert!(!large.is_inline());
+
+    let exact_inline = "x".repeat(HipStr::inline_capacity());
+    let built_inline = StringBuilder::<hipstr::HipStr>::build(|builder| {
+      builder.append(&exact_inline);
+    })
+    .unwrap();
+    assert_eq!(built_inline.as_str(), exact_inline);
+    assert!(built_inline.is_inline());
+
+    let just_heap = "x".repeat(HipStr::inline_capacity() + 1);
+    let built_heap = StringBuilder::<hipstr::HipStr>::build(|builder| {
+      builder.append(&just_heap);
+    })
+    .unwrap();
+    assert_eq!(built_heap.as_str(), just_heap);
+    assert!(!built_heap.is_inline());
 
     let owned = String::from(" Borrowed");
     let borrowed_hipstr = HipStr::borrowed(&owned);
