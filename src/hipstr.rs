@@ -130,9 +130,15 @@ mod test {
 
   use crate::BytesBuilder;
   use crate::StringBuilder;
+  use crate::StringType;
 
   #[test]
   fn builds() {
+    let empty = StringBuilder::<hipstr::HipStr>::build(|_| {}).unwrap();
+    assert_eq!(empty, "");
+    assert!(empty.is_inline());
+    assert!(<HipStr<'static> as StringType>::with_capacity(usize::MAX).is_err());
+
     let hipstr = HipStr::from(" Testing");
     let text = StringBuilder::<hipstr::HipStr>::build(|builder| {
       builder.append("Hello");
