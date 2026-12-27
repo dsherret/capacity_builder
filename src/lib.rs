@@ -27,8 +27,9 @@ macro_rules! impl_appendable_for_int {
   (signed: $($t:ty),*) => {
     $(
       impl_appendable_for_int!(@common $t, value => {
-        // bitwise OR with 1 leaves every power of 10 >= 10 unchanged and maps
-        // 0 -> 1 so ilog10 avoids a zero-check branch
+        // bitwise OR with 1 preserves ilog10 for all n >= 1 (every 10^k - 1 is
+        // odd and every 10^k for k >= 1 is even) and maps 0 -> 1 so ilog10
+        // avoids a zero-check branch
         ((value.unsigned_abs() | 1).ilog10() as usize)
           + 1
           + usize::from(value < 0)

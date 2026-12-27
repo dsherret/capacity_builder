@@ -44,6 +44,7 @@ fn bytes_builder() {
     builder.append('a');
     builder.append('\0');
     builder.append('\x7f');
+    builder.append('\u{80}');
     builder.append('é');
     builder.append('中');
     builder.append('🦀');
@@ -51,7 +52,7 @@ fn bytes_builder() {
   .unwrap();
   assert_eq!(
     String::from_utf8(bytes).unwrap(),
-    "Hello, world!testing a\0\x7fé中🦀"
+    "Hello, world!testing a\0\x7f\u{80}é中🦀"
   );
 }
 
@@ -142,7 +143,20 @@ fn string_append_integers() {
   for v in i8::MIN..=i8::MAX {
     assert_int(v);
   }
-  for v in [i16::MIN, -1000, -10, -1, 0, 1, 10, 1000, i16::MAX] {
+  for v in [
+    i16::MIN,
+    -1000,
+    -998,
+    -10,
+    -1,
+    0,
+    1,
+    10,
+    98,
+    998,
+    1000,
+    i16::MAX,
+  ] {
     assert_int(v);
   }
   for v in [i32::MIN, -1_000_000, -10, -1, 0, 1, 10, 1_000_000, i32::MAX] {
@@ -194,7 +208,17 @@ fn string_append_integers() {
   for v in [0u32, 1, 9, 10, u32::MAX] {
     assert_int(v);
   }
-  for v in [0u64, 1, 9, 10, 10u64.pow(19) - 1, 10u64.pow(19), u64::MAX] {
+  for v in [
+    0u64,
+    1,
+    9,
+    10,
+    98,
+    10u64.pow(19) - 2,
+    10u64.pow(19) - 1,
+    10u64.pow(19),
+    u64::MAX,
+  ] {
     assert_int(v);
   }
   for v in [
