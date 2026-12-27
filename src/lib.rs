@@ -9,60 +9,62 @@ pub mod hipstr;
 
 pub use capacity_builder_macros::CapacityDisplay;
 
-macro_rules! count_digits {
-  ($value:expr) => {{
-    let mut value = $value;
-    if value == 0 {
-      1
-    } else {
-      let mut count = 0;
-      while value > 0 {
-        value /= 10;
-        count += 1;
-      }
-      count
-    }
-  }};
-}
-
 macro_rules! impl_appendable_for_int {
-  ($($t:ty),*) => {
+  (signed: $($t:ty),*) => {
     $(
-      impl EndianBytesAppendable for $t {
-        fn byte_len(&self) -> usize {
-          std::mem::size_of::<$t>()
-        }
-
-        fn push_le_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-          bytes.extend_from_slice(&self.to_le_bytes());
-        }
-
-        fn push_be_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-          bytes.extend_from_slice(&self.to_be_bytes());
-        }
-      }
-
-      impl StringAppendableValue for $t {
-        fn byte_len(&self) -> usize {
-          count_digits!(*self)
-        }
-
-        fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
-          // no need to reuse buffers as per the documentation
-          // and as found in my benchmarks
-          let mut buffer = itoa::Buffer::new();
-          let s = buffer.format(*self);
-          text.push_str(s);
-        }
-
-        #[inline(always)]
-        fn write_to_formatter(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-          let mut buffer = itoa::Buffer::new();
-          let s = buffer.format(*self);
-          fmt.write_str(s)
-        }
-      }
+      impl_appendable_for_int!(@common $t, value => {
+        (value.unsigned_abs().checked_ilog10().unwrap_or(0) as usize)
+          + 1
+          + usize::from(value < 0)
+      });
     )*
+  };
+  (unsigned: $($t:ty),*) => {
+    $(
+      impl_appendable_for_int!(@common $t, value => {
+        (value.checked_ilog10().unwrap_or(0) as usize) + 1
+      });
+    )*
+  };
+  (@common $t:ty, $value:ident => $byte_len:expr) => {
+    impl EndianBytesAppendable for $t {
+      fn byte_len(&self) -> usize {
+        std::mem::size_of::<$t>()
+      }
+
+      fn push_le_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+      }
+
+      fn push_be_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+        bytes.extend_from_slice(&self.to_be_bytes());
+      }
+    }
+
+    impl StringAppendableValue for $t {
+      fn byte_len(&self) -> usize {
+        let $value = *self;
+        $byte_len
+      }
+
+      fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
+        // no need to reuse buffers as per the documentation
+        // and as found in my benchmarks
+        let mut buffer = itoa::Buffer::new();
+        let s = buffer.format(*self);
+        text.push_str(s);
+      }
+
+      #[inline(always)]
+      fn write_to_formatter(
+        &self,
+        fmt: &mut std::fmt::Formatter<'_>,
+      ) -> std::fmt::Result {
+        let mut buffer = itoa::Buffer::new();
+        let s = buffer.format(*self);
+        fmt.write_str(s)
+      }
+    }
   };
 }
 
@@ -365,9 +367,8 @@ impl<'a> BytesAppendableValue for &'a Cow<'a, str> {
   }
 }
 
-impl_appendable_for_int!(
-  i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize
-);
+impl_appendable_for_int!(signed: i8, i16, i32, i64, i128, isize);
+impl_appendable_for_int!(unsigned: u8, u16, u32, u64, u128, usize);
 
 impl StringAppendableValue for char {
   #[inline(always)]

@@ -101,6 +101,88 @@ fn formatter_error() {
 }
 
 #[test]
+fn string_append_integers() {
+  fn assert_int<T>(value: T)
+  where
+    T: StringAppendableValue + std::fmt::Display + Copy + 'static,
+  {
+    let expected = value.to_string();
+    assert_eq!(value.byte_len(), expected.len());
+
+    let built = StringBuilder::<String>::build(|builder| {
+      builder.append(value);
+      assert_eq!(builder.len(), expected.len());
+    })
+    .unwrap();
+    assert_eq!(built, expected);
+    assert_eq!(built.capacity(), expected.len());
+
+    struct Wrapper<T>(T);
+    impl<T: StringAppendableValue + Copy + 'static> std::fmt::Display
+      for Wrapper<T>
+    {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        StringBuilder::fmt(f, |builder| {
+          builder.append(self.0);
+        })
+      }
+    }
+    assert_eq!(format!("{}", Wrapper(value)), expected);
+  }
+
+  for v in [
+    i8::MIN,
+    -100,
+    -99,
+    -10,
+    -9,
+    -1,
+    0,
+    1,
+    9,
+    10,
+    99,
+    100,
+    i8::MAX,
+  ] {
+    assert_int(v);
+  }
+  for v in [i16::MIN, -1000, -10, -1, 0, 1, 10, 1000, i16::MAX] {
+    assert_int(v);
+  }
+  for v in [i32::MIN, -1_000_000, -10, -1, 0, 1, 10, 1_000_000, i32::MAX] {
+    assert_int(v);
+  }
+  for v in [i64::MIN, -10, -1, 0, 1, 10, i64::MAX] {
+    assert_int(v);
+  }
+  for v in [i128::MIN, -10, -1, 0, 1, 10, i128::MAX] {
+    assert_int(v);
+  }
+  for v in [isize::MIN, -10, -1, 0, 1, 10, isize::MAX] {
+    assert_int(v);
+  }
+  for v in [0u8, 1, 9, 10, 99, 100, u8::MAX] {
+    assert_int(v);
+  }
+  for v in [0u16, 1, 9, 10, 999, 1000, u16::MAX] {
+    assert_int(v);
+  }
+  for v in [0u32, 1, 9, 10, u32::MAX] {
+    assert_int(v);
+  }
+  for v in [0u64, 1, 9, 10, u64::MAX] {
+    assert_int(v);
+  }
+  for v in [0u128, 1, 9, 10, u128::MAX] {
+    assert_int(v);
+  }
+  for v in [0usize, 1, 9, 10, usize::MAX] {
+    assert_int(v);
+  }
+}
+
+#[test]
 fn string_append_owned() {
   let text = StringBuilder::<String>::build(|builder| {
     builder.append_owned_unsafe(10, || "0123456789".to_string());
