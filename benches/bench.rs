@@ -107,6 +107,18 @@ mod numbers {
   }
 
   #[divan::bench]
+  fn string_builder_i128_large() -> String {
+    let base = black_box(10i128.pow(25));
+    let count = black_box(1000i128);
+    StringBuilder::<String>::build(|builder| {
+      for offset in 0..count {
+        builder.append(base + offset);
+      }
+    })
+    .unwrap()
+  }
+
+  #[divan::bench]
   fn text_new_to_string() -> String {
     let end = black_box(1000i32);
     let mut text = String::new();
@@ -210,7 +222,7 @@ mod string {
   #[divan::bench(sample_count = 1000)]
   fn large_string_several_writes(bencher: Bencher) {
     let text = "testing".repeat(1000);
-    bencher.bench_local(|| {
+    bencher.bench(|| {
       let text = black_box(text.as_str());
       StringBuilder::<String>::build(|builder| {
         builder.append(text);
@@ -254,7 +266,7 @@ mod ecow_bench {
   #[divan::bench(sample_count = 1000)]
   fn large_string_several_writes(bencher: Bencher) {
     let text = "testing".repeat(1000);
-    bencher.bench_local(|| {
+    bencher.bench(|| {
       let text = black_box(text.as_str());
       StringBuilder::<ecow::EcoString>::build(|builder| {
         builder.append(text);
@@ -298,7 +310,7 @@ mod hipstr_bench {
   #[divan::bench(sample_count = 1000)]
   fn large_string_several_writes(bencher: Bencher) {
     let text = "testing".repeat(1000);
-    bencher.bench_local(|| {
+    bencher.bench(|| {
       let text = black_box(text.as_str());
       StringBuilder::<hipstr::HipStr>::build(|builder| {
         builder.append(text);
@@ -317,7 +329,7 @@ mod append_with_replace {
   #[divan::bench]
   fn single_byte_same_len(bencher: Bencher) {
     let input = "package/sub/module/file/".repeat(50);
-    bencher.bench_local(|| {
+    bencher.bench(|| {
       let input = black_box(input.as_str());
       let from = black_box("/");
       let to = black_box("+");
@@ -331,7 +343,7 @@ mod append_with_replace {
   #[divan::bench]
   fn single_byte_growing(bencher: Bencher) {
     let input = "package/sub/module/file/".repeat(50);
-    bencher.bench_local(|| {
+    bencher.bench(|| {
       let input = black_box(input.as_str());
       let from = black_box("/");
       let to = black_box("::");
@@ -345,7 +357,7 @@ mod append_with_replace {
   #[divan::bench]
   fn multi_byte_shrinking(bencher: Bencher) {
     let input = "package::sub::module::file::".repeat(50);
-    bencher.bench_local(|| {
+    bencher.bench(|| {
       let input = black_box(input.as_str());
       let from = black_box("::");
       let to = black_box("/");
@@ -397,31 +409,34 @@ mod display_fmt {
   }
 
   #[divan::bench]
-  fn to_string_non_inlined() -> String {
+  fn to_string_non_inlined(bencher: Bencher) {
     let pre = ["alpha", "12"];
-    let version = black_box(Version {
+    let version = Version {
       major: 1,
       minor: 23,
       patch: 456,
       pre: &pre,
       build: Some("exp.sha.5114f85"),
-    });
-    version.to_string()
+    };
+    bencher.bench(|| black_box(&version).to_string());
   }
 
   #[divan::bench]
-  fn fmt_non_inlined() -> String {
+  fn fmt_non_inlined(bencher: Bencher) {
     let pre = ["alpha", "12"];
-    let version = black_box(Version {
+    let version = Version {
       major: 1,
       minor: 23,
       patch: 456,
       pre: &pre,
       build: Some("exp.sha.5114f85"),
-    });
+    };
     let mut out = String::with_capacity(64);
-    write!(out, "{}", version).unwrap();
-    out
+    bencher.bench_local(|| {
+      out.clear();
+      write!(out, "{}", black_box(&version)).unwrap();
+      black_box(out.as_str());
+    });
   }
 }
 
@@ -448,10 +463,13 @@ mod bytes_builder {
   fn box_slice() -> Box<[u8]> {
     let count = black_box(128u32);
     let label = black_box("entry");
+    let ch = black_box('a');
     BytesBuilder::<Box<[u8]>>::build(|builder| {
       for i in 0..count {
         builder.append_le(i);
+        builder.append_be(i as u16);
         builder.append(label);
+        builder.append(ch);
       }
     })
     .unwrap()
