@@ -153,10 +153,34 @@ fn string_append_integers() {
   for v in [i32::MIN, -1_000_000, -10, -1, 0, 1, 10, 1_000_000, i32::MAX] {
     assert_int(v);
   }
-  for v in [i64::MIN, -10, -1, 0, 1, 10, i64::MAX] {
+  for v in [
+    i64::MIN,
+    -10i64.pow(18),
+    -(10i64.pow(18) - 1),
+    -10,
+    -1,
+    0,
+    1,
+    10,
+    10i64.pow(18) - 1,
+    10i64.pow(18),
+    i64::MAX,
+  ] {
     assert_int(v);
   }
-  for v in [i128::MIN, -10, -1, 0, 1, 10, i128::MAX] {
+  for v in [
+    i128::MIN,
+    -10i128.pow(38),
+    -(10i128.pow(38) - 1),
+    -10,
+    -1,
+    0,
+    1,
+    10,
+    10i128.pow(38) - 1,
+    10i128.pow(38),
+    i128::MAX,
+  ] {
     assert_int(v);
   }
   for v in [isize::MIN, -10, -1, 0, 1, 10, isize::MAX] {
@@ -171,10 +195,18 @@ fn string_append_integers() {
   for v in [0u32, 1, 9, 10, u32::MAX] {
     assert_int(v);
   }
-  for v in [0u64, 1, 9, 10, u64::MAX] {
+  for v in [0u64, 1, 9, 10, 10u64.pow(19) - 1, 10u64.pow(19), u64::MAX] {
     assert_int(v);
   }
-  for v in [0u128, 1, 9, 10, u128::MAX] {
+  for v in [
+    0u128,
+    1,
+    9,
+    10,
+    10u128.pow(38) - 1,
+    10u128.pow(38),
+    u128::MAX,
+  ] {
     assert_int(v);
   }
   for v in [0usize, 1, 9, 10, usize::MAX] {
