@@ -64,11 +64,20 @@ fn formatter() {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
       StringBuilder::fmt(f, |builder| {
         builder.append("Hello there!");
+        builder.append(' ');
+        builder.append(-42i32);
+        builder.append(None::<&str>);
+        builder.append(Some("!"));
+        assert_eq!(builder.len(), "Hello there! -42!".len());
       })
     }
   }
 
-  assert_eq!(format!("{}", MyStruct), "Hello there!");
+  assert_eq!(format!("{}", MyStruct), "Hello there! -42!");
+  assert!(
+    std::mem::size_of::<StringBuilder<'_, String>>()
+      <= 4 * std::mem::size_of::<usize>()
+  );
 }
 
 #[test]
