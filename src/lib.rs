@@ -1055,6 +1055,7 @@ impl<'a> FormatState<'a> {
 
   #[inline(always)]
   fn add_len_no_err(&mut self, len: usize) {
+    debug_assert!(!self.has_error());
     self.len_and_error =
       self.len_and_error.saturating_add(len).min(MAX_FORMAT_LEN);
   }
@@ -1121,4 +1122,52 @@ fn fmt_builder_replaced_panic() -> ! {
 #[inline(never)]
 fn bytes_builder_replaced_panic() -> ! {
   panic!("bytes builder was replaced during build");
+}
+
+#[cfg(test)]
+mod test {
+  use super::*;
+
+  struct DummyFmtRef;
+
+  impl FmtRef for DummyFmtRef {
+    fn write_str(&mut self, _s: &str) -> std::fmt::Result {
+      Ok(())
+    }
+
+    fn write_char(&mut self, _c: char) -> std::fmt::Result {
+      Ok(())
+    }
+
+    fn with_formatter(
+      &mut self,
+      _f: &mut dyn FnMut(&mut std::fmt::Formatter<'_>) -> std::fmt::Result,
+    ) -> std::fmt::Result {
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn format_state_clamps_without_flipping_error_bit() {
+    let mut dummy = DummyFmtRef;
+    let mut state = FormatState::new(&mut dummy);
+    assert!(!state.has_error());
+    assert_eq!(state.len(), 0);
+
+    state.add_len_no_err(MAX_FORMAT_LEN - 5);
+    assert!(!state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN - 5);
+
+    state.add_len_no_err(usize::MAX);
+    assert!(!state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN);
+
+    state.record_error(10);
+    assert!(state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN);
+
+    state.add_len(usize::MAX);
+    assert!(state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN);
+  }
 }
