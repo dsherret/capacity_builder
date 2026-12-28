@@ -11,10 +11,26 @@ pub mod hipstr;
 pub use capacity_builder_macros::CapacityDisplay;
 
 macro_rules! impl_appendable_for_int {
+  (signed_8: $t:ty) => {
+    impl_appendable_for_int!(@common $t, value => {
+      let abs = value.unsigned_abs();
+      1 + usize::from(abs >= 10)
+        + usize::from(abs >= 100)
+        + usize::from(value < 0)
+    });
+  };
+  (unsigned_8: $t:ty) => {
+    impl_appendable_for_int!(@common $t, value => {
+      1 + usize::from(value >= 10) + usize::from(value >= 100)
+    });
+  };
   (signed: $($t:ty),*) => {
     $(
       impl_appendable_for_int!(@common $t, value => {
-        (value.unsigned_abs().checked_ilog10().unwrap_or(0) as usize)
+        // bitwise OR with 1 preserves ilog10 for all n >= 1 (every 10^k - 1 is
+        // odd and every 10^k for k >= 1 is even) and maps 0 -> 1 so ilog10
+        // avoids a zero-check branch
+        ((value.unsigned_abs() | 1).ilog10() as usize)
           + 1
           + usize::from(value < 0)
       });
@@ -23,31 +39,56 @@ macro_rules! impl_appendable_for_int {
   (unsigned: $($t:ty),*) => {
     $(
       impl_appendable_for_int!(@common $t, value => {
-        (value.checked_ilog10().unwrap_or(0) as usize) + 1
+        ((value | 1).ilog10() as usize) + 1
       });
     )*
   };
+  (signed_128: $t:ty) => {
+    impl_appendable_for_int!(@common $t, value => {
+      let abs = value.unsigned_abs();
+      let digits = if abs <= u64::MAX as u128 {
+        (((abs as u64) | 1).ilog10() as usize) + 1
+      } else {
+        (abs.ilog10() as usize) + 1
+      };
+      digits + usize::from(value < 0)
+    });
+  };
+  (unsigned_128: $t:ty) => {
+    impl_appendable_for_int!(@common $t, value => {
+      if value <= u64::MAX as u128 {
+        (((value as u64) | 1).ilog10() as usize) + 1
+      } else {
+        (value.ilog10() as usize) + 1
+      }
+    });
+  };
   (@common $t:ty, $value:ident => $byte_len:expr) => {
     impl EndianBytesAppendable for $t {
+      #[inline(always)]
       fn byte_len(&self) -> usize {
         std::mem::size_of::<$t>()
       }
 
+      #[inline(always)]
       fn push_le_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
         bytes.extend_from_slice(&self.to_le_bytes());
       }
 
+      #[inline(always)]
       fn push_be_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
         bytes.extend_from_slice(&self.to_be_bytes());
       }
     }
 
     impl StringAppendableValue for $t {
+      #[inline]
       fn byte_len(&self) -> usize {
         let $value = *self;
         $byte_len
       }
 
+      #[inline]
       fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
         // no need to reuse buffers as per the documentation
         // and as found in my benchmarks
@@ -56,7 +97,7 @@ macro_rules! impl_appendable_for_int {
         text.push_str(s);
       }
 
-      #[inline(always)]
+      #[inline]
       fn write_to_formatter(
         &self,
         fmt: &mut std::fmt::Formatter<'_>,
@@ -80,6 +121,7 @@ impl<'a, T> StringAppendable<'a> for T
 where
   T: StringAppendableValue,
 {
+  #[inline(always)]
   fn append_to_builder<TString: StringType>(
     self,
     builder: &mut StringBuilder<'a, TString>,
@@ -286,6 +328,7 @@ pub trait BytesAppendableValue {
 }
 
 impl<'a, T: BytesAppendableValue> BytesAppendable<'a> for T {
+  #[inline(always)]
   fn append_to_builder<TBytes: BytesType>(
     self,
     builder: &mut BytesBuilder<'a, TBytes>,
@@ -411,8 +454,12 @@ impl BytesAppendableValue for &Cow<'_, [u8]> {
   }
 }
 
-impl_appendable_for_int!(signed: i8, i16, i32, i64, i128, isize);
-impl_appendable_for_int!(unsigned: u8, u16, u32, u64, u128, usize);
+impl_appendable_for_int!(signed_8: i8);
+impl_appendable_for_int!(signed: i16, i32, i64, isize);
+impl_appendable_for_int!(signed_128: i128);
+impl_appendable_for_int!(unsigned_8: u8);
+impl_appendable_for_int!(unsigned: u16, u32, u64, usize);
+impl_appendable_for_int!(unsigned_128: u128);
 
 impl StringAppendableValue for char {
   #[inline(always)]
@@ -440,10 +487,15 @@ impl BytesAppendableValue for char {
     self.len_utf8()
   }
 
+  #[inline]
   fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    let mut buffer = [0; 4];
-    let encoded = self.encode_utf8(&mut buffer);
-    bytes.extend_from_slice(encoded.as_bytes())
+    if self.is_ascii() {
+      bytes.push(*self as u8);
+    } else {
+      let mut buffer = [0; 4];
+      let encoded = self.encode_utf8(&mut buffer);
+      bytes.extend_from_slice(encoded.as_bytes());
+    }
   }
 }
 
@@ -595,9 +647,7 @@ impl StringBuilder<'_, String> {
     match state.mode {
       Mode::Format(_) => Ok(()),
       Mode::FormatError(error) => Err(error),
-      Mode::Capacity | Mode::Text(_) => {
-        panic!("string builder was replaced during fmt")
-      }
+      Mode::Capacity | Mode::Text(_) => fmt_builder_replaced_panic(),
     }
   }
 }
@@ -613,13 +663,13 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
     };
     build(&mut state);
     if !matches!(state.mode, Mode::Capacity) {
-      panic!("string builder was replaced during build");
+      string_builder_replaced_panic();
     }
     let text = TString::with_capacity(state.capacity)?;
     state.mode = Mode::Text(text);
     build(&mut state);
     let Mode::Text(text) = state.mode else {
-      panic!("string builder was replaced during build");
+      string_builder_replaced_panic();
     };
     debug_assert_eq!(state.capacity, text.len());
     Ok(TString::from_mut(text))
@@ -629,6 +679,7 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   ///
   /// On the first pass this will be the current calculated capacity and
   /// on the second pass it will be the current length of the string.
+  #[inline]
   pub fn len(&self) -> usize {
     match &self.mode {
       Mode::Text(t) => t.len(),
@@ -637,6 +688,7 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   }
 
   /// Gets whether the builder currently has a length of 0.
+  #[inline]
   pub fn is_empty(&self) -> bool {
     self.len() == 0
   }
@@ -730,6 +782,7 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   /// WARNING: Be very careful using this as you might accidentally cause
   /// a reallocation. In debug mode this will panic when the size does not
   /// equal the built value.
+  #[inline]
   pub fn append_owned_unsafe<TStringRef: AsRef<str>>(
     &mut self,
     size: usize,
@@ -771,6 +824,7 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
     }
   }
 
+  #[inline(always)]
   fn append_value(&mut self, value: impl StringAppendableValue) {
     match &mut self.mode {
       Mode::Text(t) => value.push_to(t),
@@ -796,6 +850,7 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
 }
 
 /// Helper method for converting an appendable value to a string.
+#[inline]
 pub fn appendable_to_string<'a, TString: StringType>(
   value: impl StringAppendable<'a> + Copy + 'a,
 ) -> TString {
@@ -820,13 +875,13 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
     };
     build(&mut builder);
     if builder.bytes.is_some() {
-      panic!("bytes builder was replaced during build");
+      bytes_builder_replaced_panic();
     }
     let bytes = TBytes::with_capacity(builder.capacity)?;
     builder.bytes = Some(bytes);
     build(&mut builder);
     let Some(bytes) = builder.bytes else {
-      panic!("bytes builder was replaced during build");
+      bytes_builder_replaced_panic();
     };
     debug_assert_eq!(builder.capacity, bytes.len());
     Ok(TBytes::from_mut(bytes))
@@ -836,6 +891,7 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
   ///
   /// On the first pass this will be the current calculated capacity and
   /// on the second pass it will be the current length of the bytes.
+  #[inline]
   pub fn len(&self) -> usize {
     self
       .bytes
@@ -845,6 +901,7 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
   }
 
   /// Gets whether the builder currently has a length of 0.
+  #[inline]
   pub fn is_empty(&self) -> bool {
     self.len() == 0
   }
@@ -900,4 +957,22 @@ impl FmtRef for std::fmt::Formatter<'_> {
   ) -> std::fmt::Result {
     f(self)
   }
+}
+
+#[cold]
+#[inline(never)]
+fn string_builder_replaced_panic() -> ! {
+  panic!("string builder was replaced during build");
+}
+
+#[cold]
+#[inline(never)]
+fn fmt_builder_replaced_panic() -> ! {
+  panic!("string builder was replaced during fmt");
+}
+
+#[cold]
+#[inline(never)]
+fn bytes_builder_replaced_panic() -> ! {
+  panic!("bytes builder was replaced during build");
 }
