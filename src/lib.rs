@@ -95,11 +95,14 @@ pub trait StringType: Sized {
   fn from_mut(inner: Self::MutType) -> Self;
 }
 
-#[allow(clippy::len_without_is_empty)]
 pub trait StringTypeMut {
   fn push(&mut self, c: char);
   fn push_str(&mut self, str: &str);
   fn len(&self) -> usize;
+  #[inline(always)]
+  fn is_empty(&self) -> bool {
+    self.len() == 0
+  }
 }
 
 impl StringType for String {
@@ -151,13 +154,35 @@ impl StringType for Box<str> {
   }
 }
 
-impl<'a> StringAppendable<'a> for &'a Box<str> {
+impl StringAppendableValue for &Box<str> {
   #[inline(always)]
-  fn append_to_builder<TString: StringType>(
-    self,
-    builder: &mut StringBuilder<'a, TString>,
-  ) {
-    builder.append(self.as_ref());
+  fn byte_len(&self) -> usize {
+    self.len()
+  }
+
+  #[inline(always)]
+  fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
+    text.push_str(self);
+  }
+
+  #[inline(always)]
+  fn write_to_formatter(
+    &self,
+    fmt: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    fmt.write_str(self)
+  }
+}
+
+impl BytesAppendableValue for &Box<str> {
+  #[inline(always)]
+  fn byte_len(&self) -> usize {
+    self.len()
+  }
+
+  #[inline(always)]
+  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+    bytes.extend_from_slice(self.as_bytes());
   }
 }
 
@@ -177,11 +202,14 @@ pub trait BytesType: Sized {
   fn from_mut(inner: Self::MutType) -> Self;
 }
 
-#[allow(clippy::len_without_is_empty)]
 pub trait BytesTypeMut: Sized {
   fn push(&mut self, c: u8);
   fn extend_from_slice(&mut self, bytes: &[u8]);
   fn len(&self) -> usize;
+  #[inline(always)]
+  fn is_empty(&self) -> bool {
+    self.len() == 0
+  }
 }
 
 impl BytesType for Vec<u8> {
@@ -216,12 +244,15 @@ impl BytesType for Box<[u8]> {
   }
 }
 
-impl<'a> BytesAppendable<'a> for &'a Box<[u8]> {
-  fn append_to_builder<TBytes: BytesType>(
-    self,
-    builder: &mut BytesBuilder<'a, TBytes>,
-  ) {
-    builder.append(self.as_ref());
+impl BytesAppendableValue for &Box<[u8]> {
+  #[inline(always)]
+  fn byte_len(&self) -> usize {
+    self.len()
+  }
+
+  #[inline(always)]
+  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+    bytes.extend_from_slice(self);
   }
 }
 
@@ -336,7 +367,7 @@ impl BytesAppendableValue for &String {
   }
 }
 
-impl<'a> StringAppendableValue for &'a Cow<'a, str> {
+impl StringAppendableValue for &Cow<'_, str> {
   #[inline(always)]
   fn byte_len(&self) -> usize {
     self.len()
@@ -356,7 +387,7 @@ impl<'a> StringAppendableValue for &'a Cow<'a, str> {
   }
 }
 
-impl<'a> BytesAppendableValue for &'a Cow<'a, str> {
+impl BytesAppendableValue for &Cow<'_, str> {
   #[inline(always)]
   fn byte_len(&self) -> usize {
     self.len()
@@ -365,6 +396,18 @@ impl<'a> BytesAppendableValue for &'a Cow<'a, str> {
   #[inline(always)]
   fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
     bytes.extend_from_slice(self.as_bytes());
+  }
+}
+
+impl BytesAppendableValue for &Cow<'_, [u8]> {
+  #[inline(always)]
+  fn byte_len(&self) -> usize {
+    self.len()
+  }
+
+  #[inline(always)]
+  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+    bytes.extend_from_slice(self);
   }
 }
 
@@ -586,12 +629,16 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   ///
   /// On the first pass this will be the current calculated capacity and
   /// on the second pass it will be the current length of the string.
-  #[allow(clippy::len_without_is_empty)]
   pub fn len(&self) -> usize {
     match &self.mode {
       Mode::Text(t) => t.len(),
       Mode::Capacity | Mode::Format(_) | Mode::FormatError(_) => self.capacity,
     }
+  }
+
+  /// Gets whether the builder currently has a length of 0.
+  pub fn is_empty(&self) -> bool {
+    self.len() == 0
   }
 
   #[inline(always)]
@@ -755,7 +802,7 @@ pub fn appendable_to_string<'a, TString: StringType>(
   StringBuilder::<TString>::build(|builder| builder.append(value)).unwrap()
 }
 
-pub struct BytesBuilder<'a, TBytes: BytesType> {
+pub struct BytesBuilder<'a, TBytes: BytesType = Vec<u8>> {
   capacity: usize,
   bytes: Option<TBytes::MutType>,
   _phantom: PhantomData<&'a ()>,
@@ -789,13 +836,17 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
   ///
   /// On the first pass this will be the current calculated capacity and
   /// on the second pass it will be the current length of the bytes.
-  #[allow(clippy::len_without_is_empty)]
   pub fn len(&self) -> usize {
     self
       .bytes
       .as_ref()
       .map(|t| t.len())
       .unwrap_or(self.capacity)
+  }
+
+  /// Gets whether the builder currently has a length of 0.
+  pub fn is_empty(&self) -> bool {
+    self.len() == 0
   }
 
   #[inline(always)]
