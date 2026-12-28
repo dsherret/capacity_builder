@@ -15,12 +15,12 @@ all-features = true
 
 [dependencies]
 capacity_builder_macros = { version = "0.3.0", path = "./macros" }
-ecow = { version = "0.2", optional = true }
-hipstr = { version = "0.6", optional = true }
-itoa = "1.0.14"
+ecow = { version = "0.3", optional = true }
+hipstr = { version = "0.10", optional = true }
+itoa = "1.0.19"
 
 [dev-dependencies]
-divan = "0.1.17"
+divan = "0.1.21"
 
 [[bench]]
 name = "bench"
