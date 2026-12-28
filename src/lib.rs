@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::collections::TryReserveError;
 use std::fmt::Write;
 use std::marker::PhantomData;
+use std::rc::Rc;
+use std::sync::Arc;
 
 #[cfg(feature = "ecow")]
 pub mod ecow;
@@ -9,6 +11,71 @@ pub mod ecow;
 pub mod hipstr;
 
 pub use capacity_builder_macros::CapacityDisplay;
+
+macro_rules! impl_str_appendable_value {
+  ($($t:ty),* $(,)?) => {
+    $(
+      impl StringAppendableValue for $t {
+        #[inline(always)]
+        fn byte_len(&self) -> usize {
+          self.len()
+        }
+
+        #[inline(always)]
+        fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
+          text.push_str(self);
+        }
+
+        #[inline(always)]
+        fn write_to_formatter(
+          &self,
+          fmt: &mut std::fmt::Formatter<'_>,
+        ) -> std::fmt::Result {
+          fmt.write_str(self)
+        }
+
+        #[inline(always)]
+        fn write_to_fmt_writer(
+          &self,
+          writer: &mut FmtWriter<'_>,
+        ) -> Result<usize, std::fmt::Error> {
+          writer.write_str(self)?;
+          Ok(self.len())
+        }
+      }
+
+      impl BytesAppendableValue for $t {
+        #[inline(always)]
+        fn byte_len(&self) -> usize {
+          self.len()
+        }
+
+        #[inline(always)]
+        fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+          bytes.extend_from_slice(self.as_bytes());
+        }
+      }
+    )*
+  };
+}
+
+macro_rules! impl_bytes_slice_appendable_value {
+  ($($t:ty),* $(,)?) => {
+    $(
+      impl BytesAppendableValue for $t {
+        #[inline(always)]
+        fn byte_len(&self) -> usize {
+          self.len()
+        }
+
+        #[inline(always)]
+        fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
+          bytes.extend_from_slice(self);
+        }
+      }
+    )*
+  };
+}
 
 macro_rules! impl_appendable_for_int {
   (signed_8: $t:ty) => {
@@ -207,44 +274,51 @@ impl StringType for Box<str> {
   }
 }
 
-impl StringAppendableValue for &Box<str> {
+impl StringType for Rc<str> {
+  type MutType = String;
+
   #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    let mut text = String::new();
+    text.try_reserve_exact(size)?;
+    Ok(text)
   }
 
   #[inline(always)]
-  fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
-    text.push_str(self);
-  }
-
-  #[inline(always)]
-  fn write_to_formatter(
-    &self,
-    fmt: &mut std::fmt::Formatter<'_>,
-  ) -> std::fmt::Result {
-    fmt.write_str(self)
-  }
-
-  #[inline(always)]
-  fn write_to_fmt_writer(
-    &self,
-    writer: &mut FmtWriter<'_>,
-  ) -> Result<usize, std::fmt::Error> {
-    writer.write_str(self)?;
-    Ok(self.len())
+  fn from_mut(inner: Self::MutType) -> Self {
+    Rc::from(inner)
   }
 }
 
-impl BytesAppendableValue for &Box<str> {
+impl StringType for Arc<str> {
+  type MutType = String;
+
   #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    let mut text = String::new();
+    text.try_reserve_exact(size)?;
+    Ok(text)
   }
 
   #[inline(always)]
-  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    bytes.extend_from_slice(self.as_bytes());
+  fn from_mut(inner: Self::MutType) -> Self {
+    Arc::from(inner)
+  }
+}
+
+impl StringType for Cow<'_, str> {
+  type MutType = String;
+
+  #[inline(always)]
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    let mut text = String::new();
+    text.try_reserve_exact(size)?;
+    Ok(text)
+  }
+
+  #[inline(always)]
+  fn from_mut(inner: Self::MutType) -> Self {
+    Cow::Owned(inner)
   }
 }
 
@@ -316,15 +390,51 @@ impl BytesType for Box<[u8]> {
   }
 }
 
-impl BytesAppendableValue for &Box<[u8]> {
+impl BytesType for Rc<[u8]> {
+  type MutType = Vec<u8>;
+
   #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size)?;
+    Ok(bytes)
   }
 
   #[inline(always)]
-  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    bytes.extend_from_slice(self);
+  fn from_mut(inner: Self::MutType) -> Self {
+    Rc::from(inner)
+  }
+}
+
+impl BytesType for Arc<[u8]> {
+  type MutType = Vec<u8>;
+
+  #[inline(always)]
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size)?;
+    Ok(bytes)
+  }
+
+  #[inline(always)]
+  fn from_mut(inner: Self::MutType) -> Self {
+    Arc::from(inner)
+  }
+}
+
+impl BytesType for Cow<'_, [u8]> {
+  type MutType = Vec<u8>;
+
+  #[inline(always)]
+  fn with_capacity(size: usize) -> Result<Self::MutType, TryReserveError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size)?;
+    Ok(bytes)
+  }
+
+  #[inline(always)]
+  fn from_mut(inner: Self::MutType) -> Self {
+    Cow::Owned(inner)
   }
 }
 
@@ -376,140 +486,21 @@ pub trait EndianBytesAppendable {
   fn push_be_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes);
 }
 
-impl StringAppendableValue for &str {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
+impl_str_appendable_value!(
+  &str,
+  &String,
+  &Box<str>,
+  &Rc<str>,
+  &Arc<str>,
+  &Cow<'_, str>,
+);
 
-  #[inline(always)]
-  fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
-    text.push_str(self);
-  }
-
-  #[inline(always)]
-  fn write_to_formatter(
-    &self,
-    fmt: &mut std::fmt::Formatter<'_>,
-  ) -> std::fmt::Result {
-    fmt.write_str(self)
-  }
-
-  #[inline(always)]
-  fn write_to_fmt_writer(
-    &self,
-    writer: &mut FmtWriter<'_>,
-  ) -> Result<usize, std::fmt::Error> {
-    writer.write_str(self)?;
-    Ok(self.len())
-  }
-}
-
-impl BytesAppendableValue for &str {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
-
-  #[inline(always)]
-  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    bytes.extend_from_slice(self.as_bytes());
-  }
-}
-
-impl StringAppendableValue for &String {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
-
-  #[inline(always)]
-  fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
-    text.push_str(self);
-  }
-
-  #[inline(always)]
-  fn write_to_formatter(
-    &self,
-    fmt: &mut std::fmt::Formatter<'_>,
-  ) -> std::fmt::Result {
-    fmt.write_str(self)
-  }
-
-  #[inline(always)]
-  fn write_to_fmt_writer(
-    &self,
-    writer: &mut FmtWriter<'_>,
-  ) -> Result<usize, std::fmt::Error> {
-    writer.write_str(self)?;
-    Ok(self.len())
-  }
-}
-
-impl BytesAppendableValue for &String {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
-
-  #[inline(always)]
-  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    bytes.extend_from_slice(self.as_bytes());
-  }
-}
-
-impl StringAppendableValue for &Cow<'_, str> {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
-
-  #[inline(always)]
-  fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
-    text.push_str(self);
-  }
-
-  #[inline(always)]
-  fn write_to_formatter(
-    &self,
-    fmt: &mut std::fmt::Formatter<'_>,
-  ) -> std::fmt::Result {
-    fmt.write_str(self)
-  }
-
-  #[inline(always)]
-  fn write_to_fmt_writer(
-    &self,
-    writer: &mut FmtWriter<'_>,
-  ) -> Result<usize, std::fmt::Error> {
-    writer.write_str(self)?;
-    Ok(self.len())
-  }
-}
-
-impl BytesAppendableValue for &Cow<'_, str> {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
-
-  #[inline(always)]
-  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    bytes.extend_from_slice(self.as_bytes());
-  }
-}
-
-impl BytesAppendableValue for &Cow<'_, [u8]> {
-  #[inline(always)]
-  fn byte_len(&self) -> usize {
-    self.len()
-  }
-
-  #[inline(always)]
-  fn push_to<TBytes: BytesTypeMut>(&self, bytes: &mut TBytes) {
-    bytes.extend_from_slice(self);
-  }
-}
+impl_bytes_slice_appendable_value!(
+  &Box<[u8]>,
+  &Rc<[u8]>,
+  &Arc<[u8]>,
+  &Cow<'_, [u8]>,
+);
 
 impl_appendable_for_int!(signed_8: i8);
 impl_appendable_for_int!(signed: i16, i32, i64, isize);
@@ -878,6 +869,14 @@ pub fn appendable_to_string<'a, TString: StringType>(
   value: impl StringAppendable<'a> + Copy + 'a,
 ) -> TString {
   StringBuilder::<TString>::build(|builder| builder.append(value)).unwrap()
+}
+
+/// Helper method for converting an appendable value to bytes.
+#[inline]
+pub fn appendable_to_bytes<'a, TBytes: BytesType>(
+  value: impl BytesAppendable<'a> + Copy + 'a,
+) -> TBytes {
+  BytesBuilder::<TBytes>::build(|builder| builder.append(value)).unwrap()
 }
 
 pub struct BytesBuilder<'a, TBytes: BytesType = Vec<u8>> {

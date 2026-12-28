@@ -1045,6 +1045,37 @@ fn cow_distinct_lifetimes_and_bytes() {
   .is_err());
 }
 
+#[test]
+fn rc_arc_and_cow_builders() {
+  use std::borrow::Cow;
+  use std::rc::Rc;
+  use std::sync::Arc;
+
+  let rc_str: Rc<str> = StringBuilder::build(|b| b.append("rc")).unwrap();
+  let arc_str: Arc<str> = StringBuilder::build(|b| b.append("arc")).unwrap();
+  let cow_str: Cow<'_, str> = StringBuilder::build(|b| {
+    b.append(&rc_str);
+    b.append(':');
+    b.append(&arc_str);
+  })
+  .unwrap();
+  assert_eq!(cow_str, "rc:arc");
+
+  let rc_bytes: Rc<[u8]> = BytesBuilder::build(|b| b.append(&rc_str)).unwrap();
+  let arc_bytes: Arc<[u8]> =
+    BytesBuilder::build(|b| b.append(&arc_str)).unwrap();
+  let cow_bytes: Cow<'_, [u8]> = BytesBuilder::build(|b| {
+    b.append(&rc_bytes);
+    b.append(b':');
+    b.append(&arc_bytes);
+  })
+  .unwrap();
+  assert_eq!(cow_bytes.as_ref(), b"rc:arc");
+
+  let to_bytes: Vec<u8> = capacity_builder::appendable_to_bytes(&cow_bytes);
+  assert_eq!(to_bytes, b"rc:arc");
+}
+
 #[cfg(feature = "ecow")]
 #[test]
 fn to_string_helpers_ecow() {
@@ -1052,14 +1083,32 @@ fn to_string_helpers_ecow() {
   assert_eq!(text, "Hello there!");
   let text: ecow::EcoString = capacity_builder::appendable_to_string(&MyStruct);
   assert_eq!(text, "Hello there!");
+  let bytes: ecow::EcoBytes = capacity_builder::appendable_to_bytes("hello");
+  assert_eq!(bytes.as_slice(), b"hello");
+  let vec: ecow::EcoVec<u8> = capacity_builder::appendable_to_bytes("hello");
+  assert_eq!(vec.as_slice(), b"hello");
 }
 
 #[cfg(feature = "hipstr")]
 #[test]
 fn to_string_helpers_hipstr() {
-  let text: hipstr::HipStr<'static> = MyStruct.to_custom_string();
+  fn build_for_lifetime<'a>(_anchor: &'a str) -> hipstr::HipStr<'a> {
+    MyStruct.to_custom_string()
+  }
+
+  let local = String::from("anchor");
+  let text: hipstr::HipStr<'_> = build_for_lifetime(&local);
   assert_eq!(text, "Hello there!");
   let text: hipstr::HipStr<'static> =
     capacity_builder::appendable_to_string(&MyStruct);
   assert_eq!(text, "Hello there!");
+  let local_text: hipstr::LocalHipStr<'_> = MyStruct.to_custom_string();
+  assert_eq!(local_text, "Hello there!");
+  let small_text: hipstr::SmallStr<'_> = MyStruct.to_custom_string();
+  assert_eq!(small_text, "Hello there!");
+  let tiny_text: hipstr::TinyStr = MyStruct.to_custom_string();
+  assert_eq!(tiny_text, "Hello there!");
+  let hip_bytes: hipstr::HipBytes<'_> =
+    capacity_builder::appendable_to_bytes("Hello");
+  assert_eq!(hip_bytes.as_slice(), b"Hello");
 }
