@@ -233,20 +233,100 @@ fn string_append_with_replace() {
     ("/package/test/", "/", "+", "+package+test+"),
     ("////", "/", "+", "++++"),
     ("/", "/", "+", "+"),
+    ("same", "same", "same", "same"),
+    ("🦀/🦀", "🦀", "abcd", "abcd/abcd"),
     // from greater than to
     ("package/test", "package", "test", "test/test"),
-    // to greather than from
+    ("package/package", "package", "p", "p/p"),
+    ("a/b/c", "/", "", "abc"),
+    ("aaa", "a", "", ""),
+    ("a", "longer_than_input", "", "a"),
+    ("hello", "xyz", "", "hello"),
+    ("aaa", "aa", "b", "ba"),
+    ("🦀/🦀", "🦀", "!", "!/!"),
+    // to greater than from
     ("package/test", "test", "package", "package/package"),
+    ("a/b/c", "/", "::", "a::b::c"),
+    ("hello", "xyz", "longer", "hello"),
+    ("aaa", "aa", "bbb", "bbba"),
+    ("🦀/🦀", "/", "🎉", "🦀🎉🦀"),
+    ("é/é", "é", "🎉", "🎉/🎉"),
+    // empty from
+    ("", "", "", ""),
+    ("ab", "", "", "ab"),
+    ("", "", "-", "-"),
+    ("ab", "", "-", "-a-b-"),
+    ("🦀a", "", "-", "-🦀-a-"),
   ];
   for (input, from, to, output) in cases {
+    assert_eq!(input.replace(from, to), output);
+
+    let expected = format!("testing{}testing", output);
     let text = StringBuilder::<String>::build(|builder| {
       builder.append("testing");
       builder.append_with_replace(input, from, to);
+      assert_eq!(builder.len(), "testing".len() + output.len());
       builder.append("testing");
     })
     .unwrap();
-    assert_eq!(text, format!("testing{}testing", output));
+    assert_eq!(text, expected);
+
+    struct DisplayReplace<'a>(&'a str, &'a str, &'a str);
+    impl std::fmt::Display for DisplayReplace<'_> {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        StringBuilder::fmt(f, |builder| {
+          builder.append("testing");
+          builder.append_with_replace(self.0, self.1, self.2);
+          assert_eq!(
+            builder.len(),
+            "testing".len() + self.0.replace(self.1, self.2).len()
+          );
+          builder.append("testing");
+        })
+      }
+    }
+    assert_eq!(format!("{}", DisplayReplace(input, from, to)), expected);
   }
+}
+
+#[test]
+fn string_append_with_replace_format_error_preserves_len() {
+  struct LimitedWriter {
+    remaining: usize,
+  }
+
+  impl std::fmt::Write for LimitedWriter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+      if s.len() > self.remaining {
+        return Err(std::fmt::Error);
+      }
+      self.remaining -= s.len();
+      Ok(())
+    }
+  }
+
+  struct TestDisplay;
+  impl std::fmt::Display for TestDisplay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+      let result = StringBuilder::fmt(f, |builder| {
+        builder.append("prefix:");
+        assert_eq!(builder.len(), 7);
+        builder.append_with_replace("a/b/c", "/", "::");
+        assert_eq!(builder.len(), 7 + "a::b::c".len());
+        builder.append_with_replace("x/y", "/", "-->");
+        assert_eq!(builder.len(), 7 + "a::b::c".len() + "x-->y".len());
+        builder.append("!");
+        assert_eq!(builder.len(), 7 + "a::b::c".len() + "x-->y".len() + 1);
+      });
+      assert!(result.is_err());
+      result
+    }
+  }
+
+  let mut writer = LimitedWriter { remaining: 8 };
+  assert!(
+    std::fmt::write(&mut writer, format_args!("{}", TestDisplay)).is_err()
+  );
 }
 
 #[test]
