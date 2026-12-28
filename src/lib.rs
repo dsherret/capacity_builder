@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::TryReserveError;
 use std::fmt::Write;
+use std::marker::PhantomData;
 
 #[cfg(feature = "ecow")]
 pub mod ecow;
@@ -259,7 +260,7 @@ impl<'a, T: BytesAppendableValue> BytesAppendable<'a> for T {
     builder: &mut BytesBuilder<'a, TBytes>,
   ) {
     match &mut builder.bytes {
-      Some(b) => self.push_to(*b),
+      Some(b) => self.push_to(b),
       None => builder.capacity += self.byte_len(),
     }
   }
@@ -523,8 +524,8 @@ impl<const N: usize> BytesAppendableValue for &[u8; N] {
 
 enum Mode<'a, TStringMut> {
   Capacity,
-  Text(&'a mut TStringMut),
-  Format(&'a mut std::fmt::Formatter<'a>),
+  Text(TStringMut),
+  Format(&'a mut dyn FmtRef),
   FormatError(std::fmt::Error),
 }
 
@@ -533,31 +534,27 @@ pub struct StringBuilder<'a, TString: StringType = String> {
   mode: Mode<'a, TString::MutType>,
 }
 
-impl<'a> StringBuilder<'a, String> {
+impl StringBuilder<'_, String> {
   /// Formats the string using the provided formatter.
   ///
   /// If an error occurs, the error is stored and surfaced
   /// at the end. The remaining `append` calls are then ignored.
   #[inline(always)]
-  pub fn fmt(
-    fmt: &mut std::fmt::Formatter<'_>,
+  pub fn fmt<'a>(
+    fmt: &'a mut std::fmt::Formatter<'_>,
     build: impl FnOnce(&mut StringBuilder<'a, String>),
   ) -> std::fmt::Result {
     let mut state = StringBuilder {
-      // SAFETY: mutable interior whose lifetimes we don't want to expose in the public API
-      mode: Mode::Format(unsafe {
-        std::mem::transmute::<
-          &mut std::fmt::Formatter<'_>,
-          &mut std::fmt::Formatter<'_>,
-        >(fmt)
-      }),
+      mode: Mode::Format(fmt),
       capacity: 0,
     };
     build(&mut state);
     match state.mode {
       Mode::Format(_) => Ok(()),
       Mode::FormatError(error) => Err(error),
-      Mode::Capacity | Mode::Text(_) => unreachable!(),
+      Mode::Capacity | Mode::Text(_) => {
+        panic!("string builder was replaced during fmt")
+      }
     }
   }
 }
@@ -572,15 +569,15 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
       capacity: 0,
     };
     build(&mut state);
-    let mut text = TString::with_capacity(state.capacity)?;
-    // SAFETY: mutable interior whose lifetimes we don't want to expose in the public API
-    state.mode = Mode::Text(unsafe {
-      std::mem::transmute::<
-        &mut <TString as StringType>::MutType,
-        &mut <TString as StringType>::MutType,
-      >(&mut text)
-    });
+    if !matches!(state.mode, Mode::Capacity) {
+      panic!("string builder was replaced during build");
+    }
+    let text = TString::with_capacity(state.capacity)?;
+    state.mode = Mode::Text(text);
     build(&mut state);
+    let Mode::Text(text) = state.mode else {
+      panic!("string builder was replaced during build");
+    };
     debug_assert_eq!(state.capacity, text.len());
     Ok(TString::from_mut(text))
   }
@@ -619,8 +616,13 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
         buffer.push_str(&value[last_end..]);
       }
       Mode::Format(formatter) => {
-        match format_with_replace(formatter, value, from, to) {
-          Ok(size) => self.capacity = self.capacity.saturating_add(size),
+        let mut size = 0;
+        let result = formatter.with_formatter(&mut |fmt| {
+          size = format_with_replace(fmt, value, from, to)?;
+          Ok(())
+        });
+        match result {
+          Ok(()) => self.capacity = self.capacity.saturating_add(size),
           Err(e) => {
             // this is very rare, so if it happens we transition
             // to an error state, storing the error to be surfaced
@@ -689,14 +691,24 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
     match &mut self.mode {
       Mode::Text(t) => {
         let text = build();
-        debug_assert_eq!(text.as_ref().len(), size, "append_owned used where size was not equal! This will cause a reallocation in release mode.");
-        t.push_str(text.as_ref());
+        let text = text.as_ref();
+        debug_assert_eq!(
+          text.len(),
+          size,
+          "append_owned_unsafe used where size was not equal! This will cause a reallocation in release mode."
+        );
+        t.push_str(text);
       }
       Mode::Capacity => self.capacity += size,
       Mode::Format(formatter) => {
         let text = build();
-        let result = formatter.write_str(text.as_ref());
-        if let Err(e) = result {
+        let text = text.as_ref();
+        debug_assert_eq!(
+          text.len(),
+          size,
+          "append_owned_unsafe used where size was not equal!"
+        );
+        if let Err(e) = formatter.write_str(text) {
           // this is very rare, so if it happens we transition
           // to an error state, storing the error to be surfaced
           // later and don't bother formatting the remaining bytes
@@ -714,10 +726,11 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
 
   fn append_value(&mut self, value: impl StringAppendableValue) {
     match &mut self.mode {
-      Mode::Text(t) => value.push_to(*t),
+      Mode::Text(t) => value.push_to(t),
       Mode::Capacity => self.capacity += value.byte_len(),
       Mode::Format(formatter) => {
-        let result = value.write_to_formatter(formatter);
+        let result =
+          formatter.with_formatter(&mut |fmt| value.write_to_formatter(fmt));
         if let Err(e) = result {
           // this is very rare, so if it happens we transition
           // to an error state, storing the error to be surfaced
@@ -738,16 +751,14 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
 /// Helper method for converting an appendable value to a string.
 pub fn appendable_to_string<'a, TString: StringType>(
   value: impl StringAppendable<'a> + Copy + 'a,
-) -> TString
-where
-  <TString as StringType>::MutType: 'a,
-{
+) -> TString {
   StringBuilder::<TString>::build(|builder| builder.append(value)).unwrap()
 }
 
 pub struct BytesBuilder<'a, TBytes: BytesType> {
   capacity: usize,
-  bytes: Option<&'a mut TBytes::MutType>,
+  bytes: Option<TBytes::MutType>,
+  _phantom: PhantomData<&'a ()>,
 }
 
 impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
@@ -758,18 +769,19 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
     let mut builder = BytesBuilder {
       bytes: None,
       capacity: 0,
+      _phantom: PhantomData,
     };
     build(&mut builder);
-    let mut bytes = TBytes::with_capacity(builder.capacity)?;
-    // SAFETY: mutable interior whose lifetimes we don't want to expose in the public API
-    builder.bytes = Some(unsafe {
-      std::mem::transmute::<
-        &mut <TBytes as BytesType>::MutType,
-        &mut <TBytes as BytesType>::MutType,
-      >(&mut bytes)
-    });
+    if builder.bytes.is_some() {
+      panic!("bytes builder was replaced during build");
+    }
+    let bytes = TBytes::with_capacity(builder.capacity)?;
+    builder.bytes = Some(bytes);
     build(&mut builder);
-    debug_assert_eq!(builder.capacity, builder.bytes.as_ref().unwrap().len());
+    let Some(bytes) = builder.bytes else {
+      panic!("bytes builder was replaced during build");
+    };
+    debug_assert_eq!(builder.capacity, bytes.len());
     Ok(TBytes::from_mut(bytes))
   }
 
@@ -798,7 +810,7 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
   #[inline(always)]
   pub fn append_be<T: EndianBytesAppendable + 'a>(&mut self, value: T) {
     match &mut self.bytes {
-      Some(b) => value.push_be_to(*b),
+      Some(b) => value.push_be_to(b),
       None => self.capacity += value.byte_len(),
     }
   }
@@ -810,8 +822,31 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
   #[inline(always)]
   pub fn append_le<T: EndianBytesAppendable + 'a>(&mut self, value: T) {
     match &mut self.bytes {
-      Some(b) => value.push_le_to(*b),
+      Some(b) => value.push_le_to(b),
       None => self.capacity += value.byte_len(),
     }
+  }
+}
+
+trait FmtRef {
+  fn write_str(&mut self, s: &str) -> std::fmt::Result;
+  fn with_formatter(
+    &mut self,
+    f: &mut dyn FnMut(&mut std::fmt::Formatter<'_>) -> std::fmt::Result,
+  ) -> std::fmt::Result;
+}
+
+impl FmtRef for std::fmt::Formatter<'_> {
+  #[inline(always)]
+  fn write_str(&mut self, s: &str) -> std::fmt::Result {
+    std::fmt::Formatter::write_str(self, s)
+  }
+
+  #[inline(always)]
+  fn with_formatter(
+    &mut self,
+    f: &mut dyn FnMut(&mut std::fmt::Formatter<'_>) -> std::fmt::Result,
+  ) -> std::fmt::Result {
+    f(self)
   }
 }
