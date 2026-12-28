@@ -11,7 +11,8 @@
   "excludes": [
     "**/node_modules",
     "**/target",
-    "**/*-lock.json"
+    "**/*-lock.json",
+    "**/*.generated.yml"
   ],
   "plugins": [
     "https://plugins.dprint.dev/typescript-0.93.3.wasm",
