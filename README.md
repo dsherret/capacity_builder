@@ -30,12 +30,12 @@ let text = StringBuilder::<String>::build(|builder| {
 Behind the scenes it runs the closure once to compute the capacity and a second
 time to write the string.
 
-Note that providing an owned value will cause an error at compile time in order
-to prevent doing any allocation twice instead of once:
+Note that appending a value allocated inside the closure will cause a compile
+time error in order to prevent doing any allocation twice instead of once:
 
 ```rs
 let text = StringBuilder::<String>::build(|builder| {
-  builder.append("some allocated value".to_string());
+  builder.append(&"some allocated value".to_string());
                  ^-- Lifetime compile time error
 })?;
 ```
@@ -57,7 +57,7 @@ The bytes builder is similar to the `StringBuilder`:
 use capacity_builder::BytesBuilder;
 
 let bytes = BytesBuilder::<Vec<u8>>::build(|builder| {
-  builder.append_le(123);
+  builder.append_le(123i32);
   builder.append("example");
   builder.append(other_bytes);
 })?;
@@ -78,7 +78,10 @@ use capacity_builder::BytesType;
 struct MyStruct;
 
 impl<'a> BytesAppendable<'a> for &'a MyStruct {
-  fn append_to_builder<TBytes: BytesType>(self, builder: &mut BytesBuilder<'a, TBytes>) {
+  fn append_to_builder<TBytes: BytesType>(
+    self,
+    builder: &mut BytesBuilder<'a, TBytes>,
+  ) {
     builder.append("Hello");
     builder.append(" there!");
   }
@@ -103,28 +106,28 @@ pub struct Version {
   // ...
 }
 
-impl<'a> StringAppendable for &'a Version {
+impl<'a> StringAppendable<'a> for &'a Version {
   fn append_to_builder<TString: StringType>(
-    &'a self,
+    self,
     builder: &mut StringBuilder<'a, TString>,
   ) {
-    builder.append(version.major);
+    builder.append(self.major);
     builder.append('.');
-    builder.append(version.minor);
+    builder.append(self.minor);
     builder.append('.');
-    builder.append(version.patch);
-    if !version.pre.is_empty() {
+    builder.append(self.patch);
+    if !self.pre.is_empty() {
       builder.append('-');
-      for (i, part) in version.pre.iter().enumerate() {
+      for (i, part) in self.pre.iter().enumerate() {
         if i > 0 {
           builder.append('.');
         }
         builder.append(part);
       }
     }
-    if !version.build.is_empty() {
+    if !self.build.is_empty() {
       builder.append('+');
-      for (i, part) in version.build.iter().enumerate() {
+      for (i, part) in self.build.iter().enumerate() {
         if i > 0 {
           builder.append('.');
         }
@@ -153,7 +156,7 @@ pub struct Version {
   // ...
 }
 
-impl<'a> StringAppendable for &'a Version {
+impl<'a> StringAppendable<'a> for &'a Version {
   // ...see above for example implementation
 }
 ```
