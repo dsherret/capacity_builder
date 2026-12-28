@@ -776,22 +776,15 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
     value.append_to_builder(self);
   }
 
+  #[inline]
   pub fn append_with_replace(&mut self, value: &'a str, from: &str, to: &str) {
-    if from == to {
+    if from == to || from.len() > value.len() {
       self.append(value);
       return;
     }
 
     match &mut self.mode {
-      Mode::Text(buffer) => {
-        let mut last_end = 0;
-        for (start, part) in value.match_indices(from) {
-          buffer.push_str(&value[last_end..start]);
-          buffer.push_str(to);
-          last_end = start + part.len();
-        }
-        buffer.push_str(&value[last_end..]);
-      }
+      Mode::Text(buffer) => push_with_replace(buffer, value, from, to),
       Mode::Format(state) => {
         if !state.has_error() {
           let mut size = 0;
@@ -802,53 +795,17 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
           match result {
             Ok(()) => state.add_len_no_err(size),
             Err(_) => {
-              state.record_error(calculate_capacity(value, from, to));
+              state.record_error(calculate_replace_capacity(value, from, to));
             }
           }
         } else {
-          state.add_len(calculate_capacity(value, from, to));
+          state.add_len(calculate_replace_capacity(value, from, to));
         }
       }
       Mode::Capacity(capacity) => {
         *capacity =
-          capacity.saturating_add(calculate_capacity(value, from, to));
+          capacity.saturating_add(calculate_replace_capacity(value, from, to));
       }
-    }
-
-    fn calculate_capacity(value: &str, from: &str, to: &str) -> usize {
-      if from.len() == to.len() {
-        value.len()
-      } else {
-        let count = value.match_indices(from).count();
-        if to.len() > from.len() {
-          value
-            .len()
-            .saturating_add(count.saturating_mul(to.len() - from.len()))
-        } else {
-          value.len() - count * (from.len() - to.len())
-        }
-      }
-    }
-
-    fn format_with_replace(
-      formatter: &mut std::fmt::Formatter<'_>,
-      value: &str,
-      from: &str,
-      to: &str,
-    ) -> Result<usize, std::fmt::Error> {
-      let mut last_end = 0;
-      let mut size = 0;
-      for (start, part) in value.match_indices(from) {
-        let before = &value[last_end..start];
-        formatter.write_str(before)?;
-        formatter.write_str(to)?;
-        size += before.len() + to.len();
-        last_end = start + part.len();
-      }
-      let remaining = &value[last_end..];
-      formatter.write_str(remaining)?;
-      size += remaining.len();
-      Ok(size)
     }
   }
 
@@ -1122,6 +1079,114 @@ fn fmt_builder_replaced_panic() -> ! {
 #[inline(never)]
 fn bytes_builder_replaced_panic() -> ! {
   panic!("bytes builder was replaced during build");
+}
+
+fn calculate_replace_capacity(value: &str, from: &str, to: &str) -> usize {
+  if from.len() == to.len() {
+    return value.len();
+  }
+  let count = if from.len() == 1 {
+    let needle = from.as_bytes()[0];
+    value.as_bytes().iter().filter(|&&b| b == needle).count()
+  } else if from.is_empty() {
+    // count UTF-8 char boundaries without decoding code points
+    value.bytes().filter(|&b| (b as i8) >= -0x40).count() + 1
+  } else {
+    value.match_indices(from).count()
+  };
+  if to.len() > from.len() {
+    value
+      .len()
+      .saturating_add(count.saturating_mul(to.len() - from.len()))
+  } else {
+    value.len() - count * (from.len() - to.len())
+  }
+}
+
+fn push_with_replace<TString: StringTypeMut>(
+  buffer: &mut TString,
+  value: &str,
+  from: &str,
+  to: &str,
+) {
+  #[inline(always)]
+  fn push_parts<'a, TString: StringTypeMut>(
+    buffer: &mut TString,
+    mut parts: impl Iterator<Item = &'a str>,
+    to: &str,
+  ) {
+    if let Some(first) = parts.next() {
+      if !first.is_empty() {
+        buffer.push_str(first);
+      }
+      if to.is_empty() {
+        for part in parts {
+          if !part.is_empty() {
+            buffer.push_str(part);
+          }
+        }
+      } else {
+        for part in parts {
+          buffer.push_str(to);
+          if !part.is_empty() {
+            buffer.push_str(part);
+          }
+        }
+      }
+    }
+  }
+
+  if from.len() == 1 {
+    push_parts(buffer, value.split(from.as_bytes()[0] as char), to);
+  } else {
+    push_parts(buffer, value.split(from), to);
+  }
+}
+
+fn format_with_replace(
+  formatter: &mut std::fmt::Formatter<'_>,
+  value: &str,
+  from: &str,
+  to: &str,
+) -> Result<usize, std::fmt::Error> {
+  #[inline(always)]
+  fn write_parts<'a>(
+    formatter: &mut std::fmt::Formatter<'_>,
+    mut parts: impl Iterator<Item = &'a str>,
+    to: &str,
+  ) -> Result<usize, std::fmt::Error> {
+    let mut size = 0usize;
+    if let Some(first) = parts.next() {
+      if !first.is_empty() {
+        formatter.write_str(first)?;
+        size = size.saturating_add(first.len());
+      }
+      if to.is_empty() {
+        for part in parts {
+          if !part.is_empty() {
+            formatter.write_str(part)?;
+            size = size.saturating_add(part.len());
+          }
+        }
+      } else {
+        for part in parts {
+          formatter.write_str(to)?;
+          size = size.saturating_add(to.len());
+          if !part.is_empty() {
+            formatter.write_str(part)?;
+            size = size.saturating_add(part.len());
+          }
+        }
+      }
+    }
+    Ok(size)
+  }
+
+  if from.len() == 1 {
+    write_parts(formatter, value.split(from.as_bytes()[0] as char), to)
+  } else {
+    write_parts(formatter, value.split(from), to)
+  }
 }
 
 #[cfg(test)]
