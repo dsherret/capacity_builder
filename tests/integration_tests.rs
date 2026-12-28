@@ -58,17 +58,49 @@ fn bytes_builder() {
 
 #[test]
 fn formatter() {
+  struct CustomValue(&'static str);
+
+  impl StringAppendableValue for CustomValue {
+    fn byte_len(&self) -> usize {
+      self.0.len()
+    }
+
+    fn push_to<TString: StringTypeMut>(&self, text: &mut TString) {
+      text.push_str(self.0);
+    }
+
+    fn write_to_formatter(
+      &self,
+      fmt: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+      fmt.write_str(self.0)
+    }
+  }
+
   struct MyStruct;
 
   impl std::fmt::Display for MyStruct {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
       StringBuilder::fmt(f, |builder| {
         builder.append("Hello there!");
+        builder.append(' ');
+        builder.append('🦀');
+        builder.append(-42i32);
+        builder.append(None::<&str>);
+        builder.append(Some("!"));
+        builder.append(CustomValue("custom"));
+        builder.append(Some(CustomValue("+")));
+        builder.append(None::<CustomValue>);
+        assert_eq!(builder.len(), "Hello there! 🦀-42!custom+".len());
       })
     }
   }
 
-  assert_eq!(format!("{}", MyStruct), "Hello there!");
+  assert_eq!(format!("{}", MyStruct), "Hello there! 🦀-42!custom+");
+  assert!(
+    std::mem::size_of::<StringBuilder<'_, String>>()
+      <= 4 * std::mem::size_of::<usize>()
+  );
 }
 
 #[test]

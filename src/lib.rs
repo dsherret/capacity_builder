@@ -106,6 +106,17 @@ macro_rules! impl_appendable_for_int {
         let s = buffer.format(*self);
         fmt.write_str(s)
       }
+
+      #[inline]
+      fn write_to_fmt_writer(
+        &self,
+        writer: &mut FmtWriter<'_>,
+      ) -> Result<usize, std::fmt::Error> {
+        let mut buffer = itoa::Buffer::new();
+        let s = buffer.format(*self);
+        writer.write_str(s)?;
+        Ok(s.len())
+      }
     }
   };
 }
@@ -214,6 +225,15 @@ impl StringAppendableValue for &Box<str> {
   ) -> std::fmt::Result {
     fmt.write_str(self)
   }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    writer.write_str(self)?;
+    Ok(self.len())
+  }
 }
 
 impl BytesAppendableValue for &Box<str> {
@@ -235,6 +255,16 @@ pub trait StringAppendableValue {
     &self,
     fmt: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result;
+
+  #[doc(hidden)]
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    writer.with_formatter(&mut |fmt| self.write_to_formatter(fmt))?;
+    Ok(self.byte_len())
+  }
 }
 
 pub trait BytesType: Sized {
@@ -364,6 +394,15 @@ impl StringAppendableValue for &str {
   ) -> std::fmt::Result {
     fmt.write_str(self)
   }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    writer.write_str(self)?;
+    Ok(self.len())
+  }
 }
 
 impl BytesAppendableValue for &str {
@@ -396,6 +435,15 @@ impl StringAppendableValue for &String {
   ) -> std::fmt::Result {
     fmt.write_str(self)
   }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    writer.write_str(self)?;
+    Ok(self.len())
+  }
 }
 
 impl BytesAppendableValue for &String {
@@ -427,6 +475,15 @@ impl StringAppendableValue for &Cow<'_, str> {
     fmt: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result {
     fmt.write_str(self)
+  }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    writer.write_str(self)?;
+    Ok(self.len())
   }
 }
 
@@ -477,7 +534,16 @@ impl StringAppendableValue for char {
     &self,
     fmt: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result {
-    fmt.write_char(*self)
+    Write::write_char(fmt, *self)
+  }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    writer.write_char(*self)?;
+    Ok(self.len_utf8())
   }
 }
 
@@ -524,6 +590,18 @@ impl<T: StringAppendableValue> StringAppendableValue for Option<T> {
       value.write_to_formatter(fmt)
     } else {
       Ok(())
+    }
+  }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    if let Some(value) = self {
+      value.write_to_fmt_writer(writer)
+    } else {
+      Ok(0)
     }
   }
 }
@@ -618,14 +696,12 @@ impl<const N: usize> BytesAppendableValue for &[u8; N] {
 }
 
 enum Mode<'a, TStringMut> {
-  Capacity,
+  Capacity(usize),
   Text(TStringMut),
-  Format(&'a mut dyn FmtRef),
-  FormatError(std::fmt::Error),
+  Format(FormatState<'a>),
 }
 
 pub struct StringBuilder<'a, TString: StringType = String> {
-  capacity: usize,
   mode: Mode<'a, TString::MutType>,
 }
 
@@ -640,14 +716,16 @@ impl StringBuilder<'_, String> {
     build: impl FnOnce(&mut StringBuilder<'a, String>),
   ) -> std::fmt::Result {
     let mut state = StringBuilder {
-      mode: Mode::Format(fmt),
-      capacity: 0,
+      mode: Mode::Format(FormatState::new(fmt)),
     };
     build(&mut state);
-    match state.mode {
-      Mode::Format(_) => Ok(()),
-      Mode::FormatError(error) => Err(error),
-      Mode::Capacity | Mode::Text(_) => fmt_builder_replaced_panic(),
+    let Mode::Format(format_state) = state.mode else {
+      fmt_builder_replaced_panic();
+    };
+    if format_state.has_error() {
+      Err(std::fmt::Error)
+    } else {
+      Ok(())
     }
   }
 }
@@ -658,20 +736,19 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
     build: impl Fn(&mut StringBuilder<'a, TString>),
   ) -> Result<TString, TryReserveError> {
     let mut state = StringBuilder {
-      mode: Mode::Capacity,
-      capacity: 0,
+      mode: Mode::Capacity(0),
     };
     build(&mut state);
-    if !matches!(state.mode, Mode::Capacity) {
+    let Mode::Capacity(capacity) = state.mode else {
       string_builder_replaced_panic();
-    }
-    let text = TString::with_capacity(state.capacity)?;
+    };
+    let text = TString::with_capacity(capacity)?;
     state.mode = Mode::Text(text);
     build(&mut state);
     let Mode::Text(text) = state.mode else {
       string_builder_replaced_panic();
     };
-    debug_assert_eq!(state.capacity, text.len());
+    debug_assert_eq!(capacity, text.len());
     Ok(TString::from_mut(text))
   }
 
@@ -683,7 +760,8 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   pub fn len(&self) -> usize {
     match &self.mode {
       Mode::Text(t) => t.len(),
-      Mode::Capacity | Mode::Format(_) | Mode::FormatError(_) => self.capacity,
+      Mode::Capacity(capacity) => *capacity,
+      Mode::Format(state) => state.len(),
     }
   }
 
@@ -714,29 +792,26 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
         }
         buffer.push_str(&value[last_end..]);
       }
-      Mode::Format(formatter) => {
-        let mut size = 0;
-        let result = formatter.with_formatter(&mut |fmt| {
-          size = format_with_replace(fmt, value, from, to)?;
-          Ok(())
-        });
-        match result {
-          Ok(()) => self.capacity = self.capacity.saturating_add(size),
-          Err(e) => {
-            // this is very rare, so if it happens we transition
-            // to an error state, storing the error to be surfaced
-            // later and don't bother formatting the remaining bytes
-            self.mode = Mode::FormatError(e);
-            self.capacity = self
-              .capacity
-              .saturating_add(calculate_capacity(value, from, to));
+      Mode::Format(state) => {
+        if !state.has_error() {
+          let mut size = 0;
+          let result = state.fmt.with_formatter(&mut |fmt| {
+            size = format_with_replace(fmt, value, from, to)?;
+            Ok(())
+          });
+          match result {
+            Ok(()) => state.add_len_no_err(size),
+            Err(_) => {
+              state.record_error(calculate_capacity(value, from, to));
+            }
           }
+        } else {
+          state.add_len(calculate_capacity(value, from, to));
         }
       }
-      Mode::Capacity | Mode::FormatError(_) => {
-        self.capacity = self
-          .capacity
-          .saturating_add(calculate_capacity(value, from, to));
+      Mode::Capacity(capacity) => {
+        *capacity =
+          capacity.saturating_add(calculate_capacity(value, from, to));
       }
     }
 
@@ -799,27 +874,24 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
         );
         t.push_str(text);
       }
-      Mode::Capacity => self.capacity += size,
-      Mode::Format(formatter) => {
-        let text = build();
-        let text = text.as_ref();
-        debug_assert_eq!(
-          text.len(),
-          size,
-          "append_owned_unsafe used where size was not equal!"
-        );
-        if let Err(e) = formatter.write_str(text) {
-          // this is very rare, so if it happens we transition
-          // to an error state, storing the error to be surfaced
-          // later and don't bother formatting the remaining bytes
-          self.mode = Mode::FormatError(e);
+      Mode::Capacity(capacity) => *capacity += size,
+      Mode::Format(state) => {
+        if !state.has_error() {
+          let text = build();
+          let text = text.as_ref();
+          debug_assert_eq!(
+            text.len(),
+            size,
+            "append_owned_unsafe used where size was not equal!"
+          );
+          if state.fmt.write_str(text).is_err() {
+            state.record_error(size);
+          } else {
+            state.add_len_no_err(size);
+          }
+        } else {
+          state.add_len(size);
         }
-        self.capacity += size;
-      }
-      Mode::FormatError(_) => {
-        // keep setting the capacity in case the remaining
-        // code relies on this
-        self.capacity += size;
       }
     }
   }
@@ -828,22 +900,16 @@ impl<'a, TString: StringType> StringBuilder<'a, TString> {
   fn append_value(&mut self, value: impl StringAppendableValue) {
     match &mut self.mode {
       Mode::Text(t) => value.push_to(t),
-      Mode::Capacity => self.capacity += value.byte_len(),
-      Mode::Format(formatter) => {
-        let result =
-          formatter.with_formatter(&mut |fmt| value.write_to_formatter(fmt));
-        if let Err(e) = result {
-          // this is very rare, so if it happens we transition
-          // to an error state, storing the error to be surfaced
-          // later and don't bother formatting the remaining bytes
-          self.mode = Mode::FormatError(e);
+      Mode::Capacity(capacity) => *capacity += value.byte_len(),
+      Mode::Format(state) => {
+        if !state.has_error() {
+          match value.write_to_fmt_writer(&mut FmtWriter(state.fmt)) {
+            Ok(len) => state.add_len_no_err(len),
+            Err(_) => state.record_error(value.byte_len()),
+          }
+        } else {
+          state.add_len(value.byte_len());
         }
-        self.capacity += value.byte_len();
-      }
-      Mode::FormatError(_) => {
-        // keep setting the capacity in case the remaining
-        // code relies on this
-        self.capacity += value.byte_len();
       }
     }
   }
@@ -936,8 +1002,84 @@ impl<'a, TBytes: BytesType> BytesBuilder<'a, TBytes> {
   }
 }
 
+#[doc(hidden)]
+pub struct FmtWriter<'a>(&'a mut dyn FmtRef);
+
+impl FmtWriter<'_> {
+  #[inline(always)]
+  pub(crate) fn write_str(&mut self, s: &str) -> std::fmt::Result {
+    self.0.write_str(s)
+  }
+
+  #[inline(always)]
+  pub(crate) fn write_char(&mut self, c: char) -> std::fmt::Result {
+    self.0.write_char(c)
+  }
+
+  #[inline(always)]
+  pub(crate) fn with_formatter(
+    &mut self,
+    f: &mut dyn FnMut(&mut std::fmt::Formatter<'_>) -> std::fmt::Result,
+  ) -> std::fmt::Result {
+    self.0.with_formatter(f)
+  }
+}
+
+const FORMAT_ERROR_BIT: usize = 1 << (usize::BITS - 1);
+const MAX_FORMAT_LEN: usize = !FORMAT_ERROR_BIT;
+
+struct FormatState<'a> {
+  fmt: &'a mut dyn FmtRef,
+  // top bit tracks whether std::fmt::Error occurred; lower bits store byte length
+  len_and_error: usize,
+}
+
+impl<'a> FormatState<'a> {
+  #[inline(always)]
+  fn new(fmt: &'a mut dyn FmtRef) -> Self {
+    Self {
+      fmt,
+      len_and_error: 0,
+    }
+  }
+
+  #[inline(always)]
+  fn len(&self) -> usize {
+    self.len_and_error & MAX_FORMAT_LEN
+  }
+
+  #[inline(always)]
+  fn has_error(&self) -> bool {
+    (self.len_and_error & FORMAT_ERROR_BIT) != 0
+  }
+
+  #[inline(always)]
+  fn add_len_no_err(&mut self, len: usize) {
+    debug_assert!(!self.has_error());
+    self.len_and_error =
+      self.len_and_error.saturating_add(len).min(MAX_FORMAT_LEN);
+  }
+
+  #[inline(always)]
+  fn add_len(&mut self, len: usize) {
+    let err_bit = self.len_and_error & FORMAT_ERROR_BIT;
+    let new_len = (self.len_and_error & MAX_FORMAT_LEN)
+      .saturating_add(len)
+      .min(MAX_FORMAT_LEN);
+    self.len_and_error = err_bit | new_len;
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn record_error(&mut self, len: usize) {
+    self.len_and_error |= FORMAT_ERROR_BIT;
+    self.add_len(len);
+  }
+}
+
 trait FmtRef {
   fn write_str(&mut self, s: &str) -> std::fmt::Result;
+  fn write_char(&mut self, c: char) -> std::fmt::Result;
   fn with_formatter(
     &mut self,
     f: &mut dyn FnMut(&mut std::fmt::Formatter<'_>) -> std::fmt::Result,
@@ -948,6 +1090,11 @@ impl FmtRef for std::fmt::Formatter<'_> {
   #[inline(always)]
   fn write_str(&mut self, s: &str) -> std::fmt::Result {
     std::fmt::Formatter::write_str(self, s)
+  }
+
+  #[inline(always)]
+  fn write_char(&mut self, c: char) -> std::fmt::Result {
+    Write::write_char(self, c)
   }
 
   #[inline(always)]
@@ -975,4 +1122,52 @@ fn fmt_builder_replaced_panic() -> ! {
 #[inline(never)]
 fn bytes_builder_replaced_panic() -> ! {
   panic!("bytes builder was replaced during build");
+}
+
+#[cfg(test)]
+mod test {
+  use super::*;
+
+  struct DummyFmtRef;
+
+  impl FmtRef for DummyFmtRef {
+    fn write_str(&mut self, _s: &str) -> std::fmt::Result {
+      Ok(())
+    }
+
+    fn write_char(&mut self, _c: char) -> std::fmt::Result {
+      Ok(())
+    }
+
+    fn with_formatter(
+      &mut self,
+      _f: &mut dyn FnMut(&mut std::fmt::Formatter<'_>) -> std::fmt::Result,
+    ) -> std::fmt::Result {
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn format_state_clamps_without_flipping_error_bit() {
+    let mut dummy = DummyFmtRef;
+    let mut state = FormatState::new(&mut dummy);
+    assert!(!state.has_error());
+    assert_eq!(state.len(), 0);
+
+    state.add_len_no_err(MAX_FORMAT_LEN - 5);
+    assert!(!state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN - 5);
+
+    state.add_len_no_err(usize::MAX);
+    assert!(!state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN);
+
+    state.record_error(10);
+    assert!(state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN);
+
+    state.add_len(usize::MAX);
+    assert!(state.has_error());
+    assert_eq!(state.len(), MAX_FORMAT_LEN);
+  }
 }

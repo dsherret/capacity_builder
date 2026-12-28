@@ -2,6 +2,7 @@ use hipstr::HipStr;
 
 use crate::BytesAppendableValue;
 use crate::BytesTypeMut;
+use crate::FmtWriter;
 use crate::StringAppendableValue;
 use crate::StringType;
 use crate::StringTypeMut;
@@ -56,6 +57,16 @@ impl StringAppendableValue for &HipStr<'_> {
     fmt: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result {
     fmt.write_str(self.as_str())
+  }
+
+  #[inline(always)]
+  fn write_to_fmt_writer(
+    &self,
+    writer: &mut FmtWriter<'_>,
+  ) -> Result<usize, std::fmt::Error> {
+    let s = self.as_str();
+    writer.write_str(s)?;
+    Ok(s.len())
   }
 }
 
